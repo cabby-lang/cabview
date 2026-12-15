@@ -248,7 +248,8 @@ object viewer : gui.window {
 	bool Made                    // its window made: drawn when it changes
 
 	void build {
-		set_title "Cabview"
+		// (a picture's name, if one was opened before the window was made)
+		set_title At >= 0 ? name_of(Files[At]) + " — Cabview" : "Cabview"
 		set_size 1200, 800
 		set_margin 0
 		C = add_canvas 0, 0
