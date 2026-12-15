@@ -257,6 +257,7 @@ object viewer : gui.window {
 		C.on_mouse_move moved
 		C.on_wheel wheeled
 		on_key keyed
+		on_focus focus_changed
 		every time.milliseconds(100), tick
 		for i in READERS {
 			Readers[i].on_message delivered
@@ -798,8 +799,7 @@ object viewer : gui.window {
 		W = W > 440.0 ? 440.0 : W
 		C.set_color Full ? "#11111bb8" : "#1e1e2eeb"
 		C.fill_round_rectangle 16.0, 16.0, W, 54.0, CARD_RADIUS
-		C.set_color BORDER
-		C.round_rectangle 16.5, 16.5, W - 1.0, 53.0, CARD_RADIUS
+		outline 16.0, 16.0, W, 54.0, CARD_RADIUS
 		C.set_font "Sans Bold 14"
 		C.set_color TEXT
 		C.write 30.0, 24.0, look.fitted(C, Name, W - 28.0)
@@ -807,6 +807,28 @@ object viewer : gui.window {
 		C.set_color SUBTEXT
 		C.write 30.0, 45.0, look.fitted(C, Line, W - 28.0)
 		C.part "text", Name, 16.0, 16.0, W, 54.0
+	}
+
+	// a card's edge: lit on every card while the window has the keys (as
+	// Cabpatch's border would be round the whole window, which a borderless
+	// one hasn't), plain without: as CabRider's and Cabemu's cards are
+	str edge {
+		return has_focus ? ACCENT.copy : BORDER.copy
+	}
+
+	// a card's outline, in the edge's color: two pixels lit, one plain
+	void outline double X, double Y, double W, double H, double Radius {
+		bool Lit = has_focus
+		double In = Lit ? 1.0 : 0.5
+		str Edge = edge
+		C.set_color Edge
+		C.set_line_width Lit ? 2.0 : 1.0
+		C.round_rectangle X + In, Y + In, W - 2.0 * In, H - 2.0 * In, Radius
+		C.set_line_width 1.0
+	}
+
+	void focus_changed {
+		C.redraw
 	}
 
 	// a few words in a card along the bottom
@@ -826,8 +848,12 @@ object viewer : gui.window {
 	void round_button double X, double Y, const str &Icon, const str &Name, const str &Does {
 		C.set_color "#1e1e2eeb"
 		C.fill_circle X + 24.0, Y + 24.0, 24.0
-		C.set_color BORDER
-		C.circle X + 24.0, Y + 24.0, 23.5
+		bool Lit = has_focus
+		str Edge = edge
+		C.set_color Edge
+		C.set_line_width Lit ? 2.0 : 1.0
+		C.circle X + 24.0, Y + 24.0, Lit ? 23.0 : 23.5
+		C.set_line_width 1.0
 		look.icon C, Icon, X + 13.0, Y + 13.0, 22.0, TEXT
 		mark "button", Name, X, Y, 48.0, 48.0, Does
 	}
@@ -861,8 +887,7 @@ object viewer : gui.window {
 		double Y = H - 18.0 - 56.0
 		C.set_color "#1e1e2eeb"
 		C.fill_round_rectangle X, Y, W, 56.0, 14.0
-		C.set_color BORDER
-		C.round_rectangle X + 0.5, Y + 0.5, W - 1.0, 55.0, 14.0
+		outline X, Y, W, 56.0, 14.0
 		double At2 = X + 6.0
 		double Ty = Y + 6.0
 		tool At2, Ty, "zoom-out", "Zoom out", "zoom out", false
@@ -900,7 +925,8 @@ object viewer : gui.window {
 		double X = (double)C.width - W - 16.0
 		double Y = 16.0
 		double H = (double)C.height - 32.0
-		look.card_at C, X, Y, W, H
+		str Edge = edge
+		look.card_edged C, X, Y, W, H, Edge
 		C.set_font "Sans Bold 15"
 		C.set_color TEXT
 		C.write X + 18.0, Y + 18.0, "Details"
