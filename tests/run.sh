@@ -1,0 +1,83 @@
+#!/bin/sh
+# Cabview's tests, with no screen: its window, run by a script (keys,
+# clicks, the wheel), on the pictures in tests/pictures: a photo the camera
+# turned (its EXIF: the camera, the exposure, when it was taken), a PNG
+# bigger than the window, a BMP smaller, and a file that's named as a
+# picture but isn't. What it ends up showing is printed (CABVIEW_PRINT).
+#
+#   tests/run.sh ./cabview [where-to-put-the-pictures]
+set -eu
+
+VIEW=${1:-./cabview}
+case $VIEW in /*) ;; *) VIEW=$PWD/$VIEW ;; esac
+SHOTS=${2:-}
+HERE=$(cd "$(dirname "$0")" && pwd)
+PICS=$HERE/pictures
+export LANG=C.UTF-8 CABVIEW_PRINT=1
+unset CABPATCH_SOCKET
+fail() { echo "FAIL: $*"; echo "--- it said"; echo "$Out"; exit 1; }
+ok() { echo "ok   $*"; }
+shot() { [ -n "$SHOTS" ] && echo "shot $SHOTS/$1.png;" || true; }
+run() {
+	Out=$(CABBY_GUI_SCRIPT="wait 300; $2 close" "$VIEW" "$1" 2>&1) || fail "it ran: $Out"
+	case $Out in *panic*) fail "it stopped" ;; esac
+}
+has() { printf '%s\n' "$Out" | grep -qF -- "$1" || fail "$2"; }
+
+# a photo: the others in its folder with it, turned as the camera said, its details
+run "$PICS/beach 2.jpg" "$(shot rest) point 1 600 400; wait 50; $(shot moved) key i; wait 50; $(shot details)"
+has "files: 4" "the pictures in its folder: four"
+has "at: 1 beach 2.jpg" "beach 2 first (before beach 10, as people sort them)"
+has "shown: 240x320" "turned the right way up, as the camera said (stored 320 x 240)"
+has "camera: Google Pixel 8" "the camera"
+has "exposure: f/1.8 · 1/120 s · ISO 200" "the exposure"
+has "taken: Sat 7 Nov 2026, 7:42 pm" "when it was taken"
+has "details: true" "I: the details"
+ok "a photo: its folder's others, turned as the camera said, and its details (I)"
+
+# the keys: the next, its own size, turned, fitted again; the end, the start
+run "$PICS/beach 2.jpg" "key right; key 1; wait 50; $(shot own-size)"
+has "at: 2 beach 10.png" "Right: the next"
+has "zoom: 100%" "1: its own size"
+run "$PICS/beach 10.png" "key r;"
+has "turn: 90" "R: turned right"
+has "shown: 1200x1600" "turned, tall"
+run "$PICS/beach 2.jpg" "key right; key right; wait 50; $(shot not-a-picture)"
+has "at: 3 notes.jpg" "the file named as a picture"
+has "shown: none" "one that isn't a picture: nothing shown (and no panic)"
+run "$PICS/beach 2.jpg" "key end;"
+has "at: 4 small.bmp" "End: the last"
+run "$PICS/beach 2.jpg" "key left;"
+has "at: 4 small.bmp" "Left from the first: round to the last"
+ok "the keys: Right, Left (round the ends), End, 1 (its own size), R (turned)"
+
+# zoomed with the wheel, then 0; the arrows move it about, zoomed
+run "$PICS/beach 10.png" "wheel 1 600 400 3; wait 50; $(shot wheel)"
+case $Out in *"zoom: fit"*) fail "the wheel zoomed in" ;; esac
+run "$PICS/beach 10.png" "wheel 1 600 400 3; key 0;"
+has "zoom: fit" "0: fitted again"
+run "$PICS/beach 10.png" "key 1; key right; key right;"
+has "at: 2 beach 10.png" "zoomed: Right moves about it, not to the next"
+ok "zoomed with the wheel, 0 fits it again, and the arrows move about it zoomed"
+
+# the tools with the keys (Tab: the way back, on, then the tools; Enter
+# presses one), and with the mouse: the next one's button
+run "$PICS/beach 2.jpg" "key tab; key tab; wait 50; $(shot tab) key enter; wait 50;"
+has "at: 2 beach 10.png" "Tab, Tab (the next one's button), Enter"
+run "$PICS/beach 2.jpg" "point 1 600 400; wait 50; press 1 1160 400; wait 50;"
+has "at: 2 beach 10.png" "the next one's button clicked"
+ok "Tab moves through the tools, Enter presses one; and a click"
+
+# a folder; and a slideshow
+run "$PICS" "key s; wait 4200;"
+has "at: 2 beach 10.png" "a folder, from its first; S: the slideshow on to the next after 4 seconds"
+has "slides: true" "the slideshow on"
+ok "a folder, and a slideshow"
+
+# the name and the tools: shown when the mouse moves, gone when it's still
+run "$PICS/small.bmp" "point 1 600 400; wait 1000;"
+has "controls: true" "the tools and the name shown, the mouse just moved"
+run "$PICS/small.bmp" "point 1 600 400; wait 3000;"
+has "controls: false" "the tools and the name gone, the mouse still for 2.5 seconds"
+ok "the name and the tools only when the mouse moves"
+echo "all passed"

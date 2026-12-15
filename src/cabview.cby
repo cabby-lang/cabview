@@ -1,0 +1,1119 @@
+// cabview.cby -- Cabview: a photo viewer for Cabpatch, in Cabby, in
+// cabbar's look. By Thomas Paul Whalan.
+//
+//	cabview PICTURE     it, and the others in its folder, a key away
+//	cabview FOLDER      the pictures in a folder, the first first
+//	cabview             asks for one (Ctrl+O)
+//
+// At rest it's the photo alone. The mouse moving brings its name (a card
+// at the top left), the way back and on (at the sides) and the tools (a
+// card along the bottom); they go again once it's still. Everything is a
+// key away too, and Tab moves through the tools, their part ringed:
+//
+//	Left, Right         the picture before, the next (Page Up, Page Down too)
+//	Home, End           the first, the last
+//	+  -  0  1          zoom in, out, fitted, its own size (the wheel zooms too)
+//	the arrows, zoomed  move about it (or drag it)
+//	R, Shift+R          turn it right, left
+//	Ctrl+C              copy it (with wl-copy: the picture; else its path)
+//	S                   a slideshow
+//	I                   its details: its name in full, where it is, its
+//	                    size, when it was taken, and with what
+//	F, F11              full screen
+//	Tab, Enter          the tools with the keys, and one pressed
+//	Escape, Q           back out of what's open; else close
+//
+// Pictures: JPEG, PNG, GIF (its first frame), BMP, TGA and SVG. A photo
+// the camera turned (its EXIF) is shown the right way up. The pictures
+// either side are read ahead, so the next one is there at once.
+
+use gui
+use images
+use files
+use directories
+use shell
+use time
+use dates
+use processes
+use local look
+use local exif
+
+const int AHEAD = 2                // pictures read ahead, each way
+const int BIGGEST = 8192           // a picture's longest side, as shown (larger ones made this size)
+const long QUIET_MS = 2500         // the tools go once the mouse has been still this long
+const long NAME_MS = 2000          // full screen: the name shown this long, a picture's first
+const long SLIDE_MS = 4000         // a slideshow's pictures, this long each
+const double DETAILS_W = 320.0     // the details card
+
+// whether a file's name is a picture's
+bool picture_name const str &Name {
+	str L = Name.lower
+	list str Ends = {".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tga", ".svg"}
+	for E in Ends {
+		if L.ends_with E {
+			return true
+		}
+	}
+	return false
+}
+
+// the pictures in a folder, by name (as people sort them: 2 before 10)
+list str pictures_in const str &Folder {
+	list str Out
+	if !directories.exists Folder {
+		return Out
+	}
+	for Name in directories.list Folder {
+		if !Name.starts_with(".") && picture_name(Name) {
+			Out.add (Folder == "/" ? "" : Folder) + "/" + Name
+		}
+	}
+	Out.sort_with name_before
+	return Out
+}
+
+// A before B, as people sort names: their numbers by value
+bool name_before const str &A, const str &B {
+	str X = A.lower
+	str Y = B.lower
+	long i = 0
+	long j = 0
+	while i < X.length && j < Y.length {
+		bool XDigit = X[i] >= '0' && X[i] <= '9'
+		bool YDigit = Y[j] >= '0' && Y[j] <= '9'
+		if XDigit && YDigit {
+			long Xn = 0
+			long Yn = 0
+			while i < X.length && X[i] >= '0' && X[i] <= '9' && Xn < 100000000000 {
+				Xn = Xn * 10 + (long)(X[i] - '0')
+				i++
+			}
+			while j < Y.length && Y[j] >= '0' && Y[j] <= '9' && Yn < 100000000000 {
+				Yn = Yn * 10 + (long)(Y[j] - '0')
+				j++
+			}
+			if Xn != Yn {
+				return Xn < Yn
+			}
+		} else {
+			if X[i] != Y[j] {
+				return X[i] < Y[j]
+			}
+			i++
+			j++
+		}
+	}
+	return X.length - i < Y.length - j
+}
+
+// a file's folder, and its name
+str folder_of const str &Path {
+	long Slash = -1
+	for i in Path.length {
+		if Path[i] == '/' {
+			Slash = (long)i
+		}
+	}
+	return Slash <= 0 ? (Slash == 0 ? "/" : ".") : Path[0 to Slash - 1]
+}
+
+str name_of const str &Path {
+	long Slash = -1
+	for i in Path.length {
+		if Path[i] == '/' {
+			Slash = (long)i
+		}
+	}
+	return Slash < 0 ? Path.copy : Path[Slash + 1 to]
+}
+
+// a path with ~ for the home folder
+str homed const str &Path {
+	str Home = directories.home
+	return Path.starts_with(Home + "/") || Path == Home ? "~" + Path[Home.length to] : Path.copy
+}
+
+// bytes, as people say them: "3.1 MB"
+str size_text long Bytes {
+	if Bytes < 1024 {
+		return Bytes.text + " bytes"
+	}
+	if Bytes < 1048576 {
+		return ((double)Bytes / 1024.0).text(0) + " KB"
+	}
+	return ((double)Bytes / 1048576.0).text(1) + " MB"
+}
+
+// a text quoted for the shell
+str quoted const str &Text {
+	return "'" + Text.replace("'", "'\\''") + "'"
+}
+
+// whether a program's on the PATH
+bool has_program const str &Name {
+	str Path = shell.has("PATH") ? shell.get("PATH") : "/usr/local/bin:/usr/bin:/bin"
+	for Dir in Path.split ":" {
+		if Dir.length > 0 && files.exists(Dir + "/" + Name) {
+			return true
+		}
+	}
+	return false
+}
+
+// a part of the window that does something when it's clicked, or pressed
+// with the keys
+struct zone {
+	double X
+	double Y
+	double W
+	double H
+	str Does       // "next", "zoom in", "details"...
+}
+
+object viewer : gui.window {
+	gui.canvas C
+	list str Files
+	int At = -1
+	// what's been read: the pictures, the right way up, by their paths (the
+	// one shown and those either side)
+	list str KeptPaths
+	list images.picture Kept
+	list int KeptW               // their own sizes (before any made smaller to be shown)
+	list int KeptH
+	int Shown = -1               // the one shown, in Kept (-1: none could be read)
+	images.picture TurnedPic     // the one shown, turned by Turn
+	int Turn                     // degrees it's turned, as asked (0, 90, 180, 270)
+	exif Info
+	double Zoom                  // its pixels' size on the screen (0: fitted)
+	double Cx                    // zoomed in: the middle of what shows, in its pixels
+	double Cy
+	bool Controls                // the name and the tools shown (the mouse moved)
+	long MovedAt
+	int Lit = -1                 // the tool with the keys (Tab): its zone
+	bool Details
+	bool Full
+	bool Slides
+	long SlideAt
+	long NamedAt                 // when its name was last shown (full screen)
+	str Said                     // a word for a moment ("Copied")
+	long SaidAt
+	int LastX                    // where the mouse was, for dragging
+	int LastY
+	bool Dragging
+	list zone Zones
+	bool Made                    // its window made: drawn when it changes
+
+	void build {
+		set_title "Cabview"
+		set_size 1200, 800
+		set_margin 0
+		C = add_canvas 0, 0
+		C.on_draw draw
+		C.on_click clicked
+		C.on_mouse_move moved
+		C.on_wheel wheeled
+		on_key keyed
+		every time.milliseconds(100), tick
+		Made = true
+		after time.milliseconds(30), read_ahead
+	}
+
+	// ---- the pictures
+
+	// Files, and the one at I shown
+	void open_list list str Given, int I {
+		Files = Given
+		KeptPaths.clear
+		Kept.clear
+		KeptW.clear
+		KeptH.clear
+		show_at I
+	}
+
+	// a file, or a folder: its pictures, from it
+	void open_path const str &Path {
+		if directories.exists Path {
+			open_list pictures_in(Path), 0
+			return
+		}
+		list str All = pictures_in folder_of(Path)
+		int I = -1
+		for i in All.length {
+			if All[i] == Path {
+				I = (int)i
+			}
+		}
+		if I < 0 {
+			// (not a picture by its name: shown alone, if it is one)
+			All.clear
+			All.add Path.copy
+			I = 0
+		}
+		open_list All, I
+	}
+
+	// the picture at a path read (empty if it can't be), the right way up,
+	// and its own size
+	images.picture read const str &Path, int &W, int &H {
+		images.picture P
+		W = 0
+		H = 0
+		if !files.exists(Path) || !gui.is_picture(Path) {
+			return P
+		}
+		P = images.load Path
+		W = P.width
+		H = P.height
+		if P.width > BIGGEST || P.height > BIGGEST {
+			P = P.scaled_to_fit BIGGEST, BIGGEST
+		}
+		exif E = exif.read Path
+		if E.Mirrored {
+			P = P.mirrored
+		}
+		if E.Turned != 0 {
+			P = P.turned((double)E.Turned)
+			if E.Turned == 90 || E.Turned == 270 {
+				int Was = W
+				W = H
+				H = Was
+			}
+		}
+		return P
+	}
+
+	// where Path is in Kept (read now if it isn't)
+	int kept const str &Path {
+		for i in KeptPaths.length {
+			if KeptPaths[i] == Path {
+				return (int)i
+			}
+		}
+		int W = 0
+		int H = 0
+		images.picture P = read Path, W, H
+		KeptPaths.add Path.copy
+		Kept.add P
+		KeptW.add W
+		KeptH.add H
+		return (int)KeptPaths.length - 1
+	}
+
+	// the picture at I shown (round past either end)
+	void show_at int I {
+		if Files.length == 0 {
+			At = -1
+			Shown = -1
+			set_title "Cabview"
+			if Made {
+				C.redraw
+			}
+			return
+		}
+		int N = (int)Files.length
+		At = ((I % N) + N) % N
+		str Path = Files[At].copy
+		// (those no longer either side let go)
+		list str Near
+		for d in 2 * AHEAD + 1 {
+			Near.add Files[((At + (int)d - AHEAD) % N + N) % N].copy
+		}
+		int k = 0
+		while k < (int)KeptPaths.length {
+			if Near.contains KeptPaths[k] {
+				k++
+			} else {
+				KeptPaths.remove_at k
+				Kept.remove_at k
+				KeptW.remove_at k
+				KeptH.remove_at k
+			}
+		}
+		Shown = kept Path
+		if Kept[Shown].is_empty {
+			Shown = -1
+		}
+		Info = exif.read Path
+		Turn = 0
+		Zoom = 0.0
+		NamedAt = gui.now_ms
+		set_title name_of(Path) + " — Cabview"
+		if Made {
+			C.redraw
+			// (those either side read once it's shown)
+			after time.milliseconds(30), read_ahead
+		}
+	}
+
+	// one picture either side read, if one isn't yet: then the next, later
+	void read_ahead {
+		if Files.length == 0 {
+			return
+		}
+		int N = (int)Files.length
+		for d in AHEAD {
+			for Way in 2 {
+				int Step = Way == 0 ? (int)d + 1 : -(int)d - 1
+				str Path = Files[((At + Step) % N + N) % N].copy
+				if !KeptPaths.contains(Path) {
+					kept Path
+					after time.milliseconds(10), read_ahead
+					return
+				}
+			}
+		}
+	}
+
+	bool has_picture const {
+		return Shown >= 0
+	}
+
+	// the picture as shown: turned, if it's been turned
+	int shown_w const {
+		return Turn == 90 || Turn == 270 ? Kept[Shown].height : Kept[Shown].width
+	}
+
+	int shown_h const {
+		return Turn == 90 || Turn == 270 ? Kept[Shown].width : Kept[Shown].height
+	}
+
+	// turned a quarter (Step 1: right; -1: left)
+	void turn int Step {
+		if !has_picture {
+			return
+		}
+		Turn = ((Turn + 90 * Step) % 360 + 360) % 360
+		if Turn != 0 {
+			TurnedPic = Kept[Shown].turned((double)Turn)
+		}
+		Zoom = 0.0
+		C.redraw
+	}
+
+	// ---- zooming
+
+	// the room it's shown in
+	double area_x {
+		return 0.0
+	}
+
+	double area_w {
+		return (double)C.width - (Details ? DETAILS_W + 32.0 : 0.0)
+	}
+
+	double area_h {
+		return (double)C.height
+	}
+
+	// its pixels' size, fitted (never made bigger than it is)
+	double fitted_scale {
+		if !has_picture {
+			return 1.0
+		}
+		double K = area_w / (double)shown_w
+		double Kh = area_h / (double)shown_h
+		K = Kh < K ? Kh : K
+		return K > 1.0 ? 1.0 : K
+	}
+
+	double scale {
+		return Zoom > 0.0 ? Zoom : fitted_scale
+	}
+
+	// zoomed to Z (0: fitted), round the point X, Y of the window
+	void zoom_to double Z, double X, double Y {
+		if !has_picture {
+			return
+		}
+		double Before = scale
+		// (where in the picture X, Y is, kept under it)
+		double Px = picture_x X
+		double Py = picture_y Y
+		double Fit = fitted_scale
+		if Z > 0.0 && Z <= Fit {
+			Z = 0.0
+		}
+		if Z > 32.0 {
+			Z = 32.0
+		}
+		Zoom = Z
+		if Zoom > 0.0 {
+			double After = scale
+			Cx = Px - (X - area_w / 2.0) / After
+			Cy = Py - (Y - area_h / 2.0) / After
+		}
+		C.redraw
+	}
+
+	// a point of the window, as a pixel of the picture (across, down)
+	double picture_x double X {
+		double S = scale
+		double W = (double)shown_w * S
+		if Zoom == 0.0 || W <= area_w {
+			return (X - (area_w - W) / 2.0) / S
+		}
+		return Cx + (X - area_w / 2.0) / S
+	}
+
+	double picture_y double Y {
+		double S = scale
+		double H = (double)shown_h * S
+		if Zoom == 0.0 || H <= area_h {
+			return (Y - (area_h - H) / 2.0) / S
+		}
+		return Cy + (Y - area_h / 2.0) / S
+	}
+
+	// moved by Dx, Dy of the window's pixels, zoomed in
+	void pan double Dx, double Dy {
+		if Zoom == 0.0 {
+			return
+		}
+		Cx -= Dx / scale
+		Cy -= Dy / scale
+		C.redraw
+	}
+
+	// ---- drawing
+
+	// a part of the window: where a click (or Enter, with it ringed) does
+	// something, and a screen reader's part
+	void mark const str &Role, const str &Name, double X, double Y, double W, double H, const str &Does {
+		Zones.add zone{.X = X, .Y = Y, .W = W, .H = H, .Does = Does.copy}
+		C.part Role, Name, X, Y, W, H
+	}
+
+	void draw {
+		Zones.clear
+		C.fill_with Full ? "#000000" : DESKTOP
+		if has_picture {
+			draw_picture
+		} else {
+			draw_none
+		}
+		bool Show = Controls || Lit >= 0
+		long Now = gui.now_ms
+		if has_picture && (Show || (Full && Now - NamedAt < NAME_MS)) {
+			draw_name
+		}
+		if Show {
+			draw_tools
+		}
+		if Full && has_picture && !Show && Now - NamedAt < NAME_MS {
+			hint "Esc leaves full screen   ·   Left, Right  the pictures"
+		}
+		if Said.length > 0 && Now - SaidAt < 1500 {
+			str Words = Said.copy
+			hint Words
+		}
+		if Details && has_picture {
+			draw_details
+		}
+		// (the tool with the keys: ringed, and a screen reader told)
+		if Lit >= (int)Zones.length {
+			Lit = (int)Zones.length - 1
+		}
+		if Lit >= 0 && Lit < (int)Zones.length {
+			zone Z = Zones[Lit].copy
+			C.set_color ACCENT
+			C.set_line_width 2.0
+			C.round_rectangle Z.X - 3.0, Z.Y - 3.0, Z.W + 6.0, Z.H + 6.0, 12.0
+			C.set_line_width 1.0
+			C.focus_part Lit + 1
+		} else {
+			C.focus_part 0
+		}
+	}
+
+	void draw_picture {
+		double S = scale
+		double Pw = (double)shown_w
+		double Ph = (double)shown_h
+		double Aw = area_w
+		double Ah = area_h
+		// across: all of it in the middle, or the part that shows
+		double Sx = 0.0
+		double Sw = Pw
+		double Dx = (Aw - Pw * S) / 2.0
+		double Dw = Pw * S
+		if Pw * S > Aw {
+			Sw = Aw / S
+			Cx = Cx < Sw / 2.0 ? Sw / 2.0 : (Cx > Pw - Sw / 2.0 ? Pw - Sw / 2.0 : Cx)
+			Sx = Cx - Sw / 2.0
+			Dx = 0.0
+			Dw = Aw
+		}
+		double Sy = 0.0
+		double Sh = Ph
+		double Dy = (Ah - Ph * S) / 2.0
+		double Dh = Ph * S
+		if Ph * S > Ah {
+			Sh = Ah / S
+			Cy = Cy < Sh / 2.0 ? Sh / 2.0 : (Cy > Ph - Sh / 2.0 ? Ph - Sh / 2.0 : Cy)
+			Sy = Cy - Sh / 2.0
+			Dy = 0.0
+			Dh = Ah
+		}
+		if Turn != 0 {
+			C.picture_part Sx, Sy, Sw, Sh, Dx, Dy, Dw, Dh, TurnedPic
+		} else {
+			C.picture_part Sx, Sy, Sw, Sh, Dx, Dy, Dw, Dh, Kept[Shown]
+		}
+		C.part "image", name_of(Files[At]), Dx, Dy, Dw, Dh
+	}
+
+	// nothing to show: a card saying so, and how to open one
+	void draw_none {
+		double W = (double)C.width
+		double H = (double)C.height
+		str Title = "No picture"
+		str Line = "Ctrl+O opens one"
+		if Files.length > 0 && At >= 0 {
+			Title = "Cabview can't show " + name_of(Files[At])
+			Line = "It isn't a picture it can read: JPEG, PNG, GIF, BMP, TGA or SVG"
+		}
+		C.set_font "Sans 13"
+		double Cw = C.text_width(Line) + 48.0
+		Cw = Cw < 360.0 ? 360.0 : Cw
+		look.card_at C, (W - Cw) / 2.0, H / 2.0 - 48.0, Cw, 96.0
+		look.icon C, "image", W / 2.0 - 12.0, H / 2.0 - 36.0, 24.0, SUBTEXT
+		C.set_font "Sans Bold 14"
+		C.set_color TEXT
+		look.write_centered C, W / 2.0, H / 2.0 - 4.0, Title
+		C.set_font "Sans 13"
+		C.set_color SUBTEXT
+		look.write_centered C, W / 2.0, H / 2.0 + 18.0, Line
+		C.part "text", Title, (W - Cw) / 2.0, H / 2.0 - 48.0, Cw, 96.0
+	}
+
+	// the name card: top left
+	void draw_name {
+		str Name = name_of Files[At]
+		str Line = (At + 1).text + " of " + Files.length.text + " · " + KeptW[Shown].text + " × " + KeptH[Shown].text
+		Line = Line + " · " + size_text(files.size(Files[At]))
+		C.set_font "Sans Bold 14"
+		double Nw = C.text_width Name
+		C.set_font "Sans 12"
+		double Lw = C.text_width Line
+		double W = (Nw > Lw ? Nw : Lw) + 28.0
+		W = W > 440.0 ? 440.0 : W
+		C.set_color Full ? "#11111bb8" : "#1e1e2eeb"
+		C.fill_round_rectangle 16.0, 16.0, W, 54.0, CARD_RADIUS
+		C.set_color BORDER
+		C.round_rectangle 16.5, 16.5, W - 1.0, 53.0, CARD_RADIUS
+		C.set_font "Sans Bold 14"
+		C.set_color TEXT
+		C.write 30.0, 24.0, look.fitted(C, Name, W - 28.0)
+		C.set_font "Sans 12"
+		C.set_color SUBTEXT
+		C.write 30.0, 45.0, look.fitted(C, Line, W - 28.0)
+		C.part "text", Name, 16.0, 16.0, W, 54.0
+	}
+
+	// a few words in a card along the bottom
+	void hint const str &Words {
+		C.set_font "Sans 13"
+		double W = C.text_width(Words) + 28.0
+		double X = (area_w - W) / 2.0
+		double Y = (double)C.height - (Controls ? 112.0 : 52.0)
+		C.set_color "#11111bb8"
+		C.fill_round_rectangle X, Y, W, 32.0, 10.0
+		C.set_color TEXT
+		double Middle = area_w / 2.0
+		look.write_centered C, Middle, Y + 8.0, Words
+	}
+
+	// a round button: an icon, ringed by a card
+	void round_button double X, double Y, const str &Icon, const str &Name, const str &Does {
+		C.set_color "#1e1e2eeb"
+		C.fill_circle X + 24.0, Y + 24.0, 24.0
+		C.set_color BORDER
+		C.circle X + 24.0, Y + 24.0, 23.5
+		look.icon C, Icon, X + 13.0, Y + 13.0, 22.0, TEXT
+		mark "button", Name, X, Y, 48.0, 48.0, Does
+	}
+
+	// one of the tools: an icon (lit when it's on)
+	void tool double X, double Y, const str &Icon, const str &Name, const str &Does, bool On {
+		if On {
+			C.set_color BORDER
+			C.fill_round_rectangle X, Y, 44.0, 44.0, 10.0
+		}
+		look.icon C, Icon, X + 12.0, Y + 12.0, 20.0, TEXT
+		mark "button", Name, X, Y, 44.0, 44.0, Does
+	}
+
+	void draw_tools {
+		double Aw = area_w
+		double H = (double)C.height
+		// the way back and on
+		if Files.length > 1 {
+			round_button 16.0, H / 2.0 - 24.0, "left", "The picture before", "before"
+			round_button Aw - 64.0, H / 2.0 - 24.0, "right", "The next picture", "next"
+		}
+		if !has_picture {
+			return
+		}
+		// the tools: a card along the bottom
+		C.set_font "Sans 13"
+		str ZoomSaid = Zoom == 0.0 ? "Fit" : ((int)(Zoom * 100.0 + 0.5)).text + "%"
+		double W = 6.0 + 44.0 + 60.0 + 44.0 + 9.0 + 88.0 + 9.0 + 44.0 * 5.0 + 6.0
+		double X = (Aw - W) / 2.0
+		double Y = H - 18.0 - 56.0
+		C.set_color "#1e1e2eeb"
+		C.fill_round_rectangle X, Y, W, 56.0, 14.0
+		C.set_color BORDER
+		C.round_rectangle X + 0.5, Y + 0.5, W - 1.0, 55.0, 14.0
+		double At2 = X + 6.0
+		double Ty = Y + 6.0
+		tool At2, Ty, "zoom-out", "Zoom out", "zoom out", false
+		At2 += 44.0
+		C.set_color TEXT
+		look.write_centered C, At2 + 30.0, Ty + 13.0, ZoomSaid
+		mark "button", Zoom == 0.0 ? "Fitted: its own size" : "Zoomed " + ZoomSaid + ": fitted", At2, Ty, 60.0, 44.0, "zoom toggle"
+		At2 += 60.0
+		tool At2, Ty, "zoom-in", "Zoom in", "zoom in", false
+		At2 += 44.0
+		C.set_color BORDER
+		C.fill_rectangle At2 + 4.0, Ty + 10.0, 1.0, 24.0
+		At2 += 9.0
+		tool At2, Ty, "turn-left", "Turn left", "turn left", false
+		At2 += 44.0
+		tool At2, Ty, "turn-right", "Turn right", "turn right", false
+		At2 += 44.0
+		C.set_color BORDER
+		C.fill_rectangle At2 + 4.0, Ty + 10.0, 1.0, 24.0
+		At2 += 9.0
+		tool At2, Ty, "copy", "Copy the picture", "copy", false
+		At2 += 44.0
+		tool At2, Ty, Slides ? "pause" : "play", Slides ? "Stop the slideshow" : "Slideshow", "slides", Slides
+		At2 += 44.0
+		tool At2, Ty, "info", "Details", "details", Details
+		At2 += 44.0
+		tool At2, Ty, Full ? "shrink" : "expand", Full ? "Leave full screen" : "Full screen", "full", Full
+		At2 += 44.0
+		tool At2, Ty, "close", "Close", "close", false
+	}
+
+	// the details card: on the right
+	void draw_details {
+		double W = DETAILS_W
+		double X = (double)C.width - W - 16.0
+		double Y = 16.0
+		double H = (double)C.height - 32.0
+		look.card_at C, X, Y, W, H
+		C.set_font "Sans Bold 15"
+		C.set_color TEXT
+		C.write X + 18.0, Y + 18.0, "Details"
+		C.part "heading", "Details", X, Y, W, 48.0
+		look.icon C, "close", X + W - 38.0, Y + 16.0, 18.0, SUBTEXT
+		mark "button", "Close the details", X + W - 46.0, Y + 8.0, 36.0, 36.0, "details"
+		// the name, and where it is
+		double By = Y + 56.0
+		C.set_color FIELD
+		C.fill_round_rectangle X + 14.0, By, W - 28.0, 112.0, 10.0
+		C.set_font "Sans 11"
+		C.set_color SUBTEXT
+		C.write X + 26.0, By + 10.0, "NAME"
+		C.set_font "Sans Bold 14"
+		C.set_color TEXT
+		str Name = name_of Files[At]
+		C.write X + 26.0, By + 26.0, look.fitted(C, Name, W - 52.0)
+		C.set_font "Sans 12"
+		C.set_color SUBTEXT
+		str Folder = homed folder_of(Files[At])
+		C.write X + 26.0, By + 46.0, look.fitted(C, Folder, W - 52.0)
+		C.part "text", Name, X + 14.0, By, W - 28.0, 64.0
+		double Bx = X + 26.0
+		C.set_font "Sans 12"
+		list str Buttons = {"Copy the path", "Show in CabRider"}
+		list str Does = {"copy path", "cabrider"}
+		for i in 2 {
+			double Bw = C.text_width(Buttons[i]) + 20.0
+			C.set_color CARD
+			C.fill_round_rectangle Bx, By + 70.0, Bw, 30.0, 8.0
+			C.set_color BORDER
+			C.round_rectangle Bx + 0.5, By + 70.5, Bw - 1.0, 29.0, 8.0
+			C.set_color TEXT
+			C.write Bx + 10.0, By + 77.0, Buttons[i]
+			mark "button", Buttons[i], Bx, By + 70.0, Bw, 30.0, Does[i]
+			Bx += Bw + 8.0
+		}
+		// the rest: two to a row
+		list str Labels
+		list str Values
+		Labels.add "Size"
+		Values.add KeptW[Shown].text + " × " + KeptH[Shown].text
+		Labels.add "File"
+		str Kind = name_of(Files[At]).lower
+		long Dot = -1
+		for i in Kind.length {
+			if Kind[i] == '.' {
+				Dot = (long)i
+			}
+		}
+		Values.add size_text(files.size(Files[At])) + (Dot >= 0 ? ", " + Kind[Dot + 1 to].upper : "")
+		Labels.add Info.Taken.length > 0 ? "Taken" : "Changed"
+		Values.add taken_text
+		Labels.add "In the folder"
+		Values.add (At + 1).text + " of " + Files.length.text
+		if Info.Camera.length > 0 {
+			Labels.add "Camera"
+			Values.add Info.Camera.copy
+		}
+		if Info.Exposure.length > 0 {
+			Labels.add "Exposure"
+			Values.add Info.Exposure.copy
+		}
+		// (two to a row, but each that's long (when it was taken, the
+		// exposure) a row of its own)
+		double Ry = By + 128.0
+		double CellW = (W - 36.0 - 10.0) / 2.0
+		int Row = 0
+		int Column = 0
+		for i in Labels.length {
+			C.set_font "Sans 13"
+			bool Wide = C.text_width(Values[i]) > CellW
+			if Wide && Column == 1 {
+				Row++
+				Column = 0
+			}
+			double Cx2 = X + 18.0 + (Column == 0 ? 0.0 : CellW + 10.0)
+			double Cy2 = Ry + (double)Row * 52.0
+			double Room = Wide ? W - 36.0 : CellW
+			if Wide || Column == 1 {
+				Row++
+				Column = 0
+			} else {
+				Column = 1
+			}
+			C.set_font "Sans 11"
+			C.set_color SUBTEXT
+			C.write Cx2, Cy2, Labels[i]
+			C.set_font "Sans 13"
+			C.set_color TEXT
+			C.write Cx2, Cy2 + 16.0, look.fitted(C, Values[i], Room)
+			C.part "text", Labels[i] + ": " + Values[i], Cx2, Cy2, Room, 40.0
+		}
+		C.set_font "Sans 12"
+		C.set_color SUBTEXT
+		C.write X + 18.0, Y + H - 30.0, "I opens and closes this"
+	}
+
+	// when it was taken (the camera's date), or else changed
+	str taken_text {
+		if Info.Taken.length >= 19 {
+			str T = Info.Taken.copy
+			if dates.can_read T[0 to 9], "yyyy:mm:dd" {
+				date D = dates.read T[0 to 9], "yyyy:mm:dd"
+				long Hour = T[11 to 12].to_int
+				str Minute = T[14 to 15]
+				str Half = Hour >= 12 ? "pm" : "am"
+				long H12 = Hour % 12 == 0 ? 12 : Hour % 12
+				return D.format("ddd d mmm yyyy") + ", " + H12.text + ":" + Minute + " " + Half
+			}
+			return T
+		}
+		str Path = Files[At].copy
+		return shell.run "date -r " + quoted(Path) + " '+%a %-d %b %Y, %-I:%M %P' 2>/dev/null || true"
+	}
+
+	// ---- what's done
+
+	void act const str &Does {
+		long Now = gui.now_ms
+		if Does == "next" {
+			show_at At + 1
+		} else if Does == "before" {
+			show_at At - 1
+		} else if Does == "first" {
+			show_at 0
+		} else if Does == "last" {
+			show_at (int)Files.length - 1
+		} else if Does == "zoom in" {
+			zoom_to scale * 1.25, area_w / 2.0, area_h / 2.0
+		} else if Does == "zoom out" {
+			zoom_to Zoom == 0.0 ? 0.0 : scale / 1.25, area_w / 2.0, area_h / 2.0
+		} else if Does == "zoom toggle" {
+			zoom_to Zoom == 0.0 ? 1.0 : 0.0, area_w / 2.0, area_h / 2.0
+		} else if Does == "fit" {
+			zoom_to 0.0, area_w / 2.0, area_h / 2.0
+		} else if Does == "own size" {
+			zoom_to 1.0, area_w / 2.0, area_h / 2.0
+		} else if Does == "turn left" {
+			turn -1
+		} else if Does == "turn right" {
+			turn 1
+		} else if Does == "copy" {
+			copy_picture
+		} else if Does == "copy path" {
+			gui.set_clipboard Files[At]
+			say "Its path is copied"
+		} else if Does == "cabrider" {
+			process P
+			P.detach
+			P.start "cabrider " + quoted(folder_of(Files[At])) + " >/dev/null 2>&1"
+		} else if Does == "slides" {
+			Slides = !Slides
+			SlideAt = Now
+			say Slides ? "Slideshow: S stops it" : "Slideshow stopped"
+		} else if Does == "details" {
+			Details = !Details
+			Lit = -1
+		} else if Does == "full" {
+			Full = !Full
+			NamedAt = Now
+			// (Cabpatch makes the window fill the screen, or not)
+			if shell.has "CABPATCH_SOCKET" {
+				process P
+				P.detach
+				P.start "cabpatch msg fullscreen >/dev/null 2>&1"
+			}
+		} else if Does == "close" {
+			close
+			return
+		}
+		C.redraw
+	}
+
+	void say const str &Words {
+		Said = Words.copy
+		SaidAt = gui.now_ms
+	}
+
+	// the picture to the clipboard (wl-copy: the picture itself), or its path
+	void copy_picture {
+		if !has_picture {
+			return
+		}
+		str Path = Files[At].copy
+		if has_program "wl-copy" {
+			str L = Path.lower
+			str Type = L.ends_with(".png") ? "image/png" : (L.ends_with(".gif") ? "image/gif" : (L.ends_with(".svg") ? "image/svg+xml" : (L.ends_with(".bmp") ? "image/bmp" : "image/jpeg")))
+			process P
+			P.detach
+			P.start "wl-copy --type " + Type + " < " + quoted(Path)
+			say "The picture is copied"
+		} else {
+			gui.set_clipboard Path
+			say "Its path is copied (wl-copy copies the picture itself)"
+		}
+	}
+
+	// ---- the keys
+
+	void keyed {
+		str K = key
+		bool Zoomed = Zoom > 0.0 && has_picture && ((double)shown_w * scale > area_w || (double)shown_h * scale > area_h)
+		double Step = 0.1 * (area_w < area_h ? area_w : area_h)
+		if K == "tab" || K == "shift+tab" {
+			// (the tools shown, if they weren't: the first, or the last, ringed)
+			int N = (int)Zones.length
+			int Way = K == "tab" ? 1 : -1
+			if Lit < 0 || N == 0 {
+				Lit = Way > 0 ? 0 : 1000
+			} else {
+				Lit = ((Lit + Way) % N + N) % N
+			}
+		} else if (K == "enter" || K == "space") && Lit >= 0 && Lit < (int)Zones.length {
+			str Does = Zones[Lit].Does.copy
+			act Does
+			return
+		} else if K == "escape" {
+			if Lit >= 0 {
+				Lit = -1
+			} else if Details {
+				Details = false
+			} else if Slides {
+				Slides = false
+			} else if Full {
+				act "full"
+				return
+			} else {
+				close
+				return
+			}
+		} else if K == "q" || K == "Q" || K == "ctrl+w" {
+			close
+			return
+		} else if Zoomed && (K == "left" || K == "right" || K == "up" || K == "down") {
+			pan K == "left" ? Step : (K == "right" ? -Step : 0.0), K == "up" ? Step : (K == "down" ? -Step : 0.0)
+		} else if K == "right" || K == "page_down" || K == "space" {
+			act "next"
+			return
+		} else if K == "left" || K == "page_up" || K == "backspace" {
+			act "before"
+			return
+		} else if K == "home" {
+			act "first"
+			return
+		} else if K == "end" {
+			act "last"
+			return
+		} else if K == "+" || K == "=" || K == "ctrl+=" || K == "ctrl++" {
+			act "zoom in"
+			return
+		} else if K == "-" || K == "ctrl+-" {
+			act "zoom out"
+			return
+		} else if K == "0" {
+			act "fit"
+			return
+		} else if K == "1" {
+			act "own size"
+			return
+		} else if K == "r" {
+			act "turn right"
+			return
+		} else if K == "R" || K == "l" {
+			act "turn left"
+			return
+		} else if K == "ctrl+c" || K == "ctrl+C" {
+			act "copy"
+			return
+		} else if K == "s" || K == "S" {
+			act "slides"
+			return
+		} else if K == "i" || K == "I" {
+			act "details"
+			return
+		} else if K == "f" || K == "F" || K == "f11" {
+			act "full"
+			return
+		} else if K == "ctrl+o" || K == "ctrl+O" {
+			ask_open_file chosen
+			return
+		}
+		C.redraw
+	}
+
+	void chosen {
+		open_path chosen_file
+	}
+
+	// ---- the mouse
+
+	void moved {
+		int X = C.mouse_x
+		int Y = C.mouse_y
+		if gui.mouse_held && Dragging {
+			pan (double)(X - LastX), (double)(Y - LastY)
+		}
+		LastX = X
+		LastY = Y
+		if !Controls {
+			Controls = true
+			C.redraw
+		}
+		MovedAt = gui.now_ms
+	}
+
+	void clicked {
+		double X = (double)C.mouse_x
+		double Y = (double)C.mouse_y
+		LastX = C.mouse_x
+		LastY = C.mouse_y
+		Controls = true
+		MovedAt = gui.now_ms
+		for i in Zones.length {
+			int Z = (int)Zones.length - 1 - (int)i
+			zone Hit = Zones[Z].copy
+			if X >= Hit.X && X < Hit.X + Hit.W && Y >= Hit.Y && Y < Hit.Y + Hit.H {
+				Lit = -1
+				act Hit.Does
+				return
+			}
+		}
+		// (on the picture: a double click, fitted or its own size, there;
+		// held, it's dragged about)
+		if C.clicks == 2 && has_picture {
+			zoom_to Zoom == 0.0 ? 1.0 : 0.0, X, Y
+			return
+		}
+		Dragging = true
+		C.redraw
+	}
+
+	void wheeled {
+		double Steps = C.wheel_steps
+		if !has_picture || Steps == 0.0 {
+			return
+		}
+		double Z = scale
+		for i in (int)(Steps < 0.0 ? -Steps : Steps) {
+			Z = Steps > 0.0 ? Z * 1.15 : Z / 1.15
+		}
+		zoom_to Z, (double)C.mouse_x, (double)C.mouse_y
+	}
+
+	// ---- time
+
+	void tick {
+		long Now = gui.now_ms
+		bool Again = false
+		if !gui.mouse_held {
+			Dragging = false
+		}
+		if Controls && Now - MovedAt > QUIET_MS && !Dragging && Lit < 0 {
+			Controls = false
+			Again = true
+		}
+		if Full && Now - NamedAt >= NAME_MS && Now - NamedAt < NAME_MS + 150 {
+			Again = true
+		}
+		if Said.length > 0 && Now - SaidAt >= 1500 {
+			Said = ""
+			Again = true
+		}
+		if Slides && Now - SlideAt >= SLIDE_MS {
+			SlideAt = Now
+			show_at At + 1
+		}
+		if Again {
+			C.redraw
+		}
+	}
+
+	// ---- for tests: what it shows, printed (CABVIEW_PRINT)
+
+	void report {
+		println "files:", Files.length
+		println "at:", At + 1, Files.length > 0 ? name_of(Files[At]) : "-"
+		println "shown:", has_picture ? shown_w.text + "x" + shown_h.text : "none"
+		println "zoom:", Zoom == 0.0 ? "fit" : ((int)(Zoom * 100.0 + 0.5)).text + "%"
+		println "turn:", Turn
+		println "details:", Details, "full:", Full, "slides:", Slides
+		println "controls:", Controls
+		println "kept:", KeptPaths.length
+		if has_picture {
+			println "taken:", taken_text
+			println "camera:", Info.Camera
+			println "exposure:", Info.Exposure
+		}
+	}
+}
+
+int main int Argc, str Argv[] {
+	viewer V
+	if Argc >= 2 && (Argv[1] == "-h" || Argv[1] == "--help") {
+		println "cabview [PICTURE | FOLDER]"
+		return 0
+	}
+	if Argc >= 2 {
+		str Path = Argv[1].copy
+		if !Path.starts_with "/" {
+			Path = directories.current + "/" + Path
+		}
+		while Path.length > 1 && Path.ends_with("/") {
+			Path = Path[0 to Path.length - 2]
+		}
+		V.open_path Path
+	} else {
+		V.show_at 0
+	}
+	V.run
+	if shell.has "CABVIEW_PRINT" {
+		V.report
+	}
+	return 0
+}
