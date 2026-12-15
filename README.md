@@ -65,7 +65,7 @@ a double click goes between fit and 100%.
 
 ## Installing
 
-Cabby 1.89.1 or newer needs to be installed first. Then:
+Cabby 1.89.2 or newer needs to be installed first. Then:
 
 ```
 make

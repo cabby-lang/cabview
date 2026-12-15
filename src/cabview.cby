@@ -248,7 +248,8 @@ object viewer : gui.window {
 	bool Made                    // its window made: drawn when it changes
 
 	void build {
-		set_title "Cabview"
+		// (a picture's name, if one was opened before the window was made)
+		set_title At >= 0 ? name_of(Files[At]) + " — Cabview" : "Cabview"
 		set_size 1200, 800
 		set_margin 0
 		C = add_canvas 0, 0
@@ -659,6 +660,9 @@ object viewer : gui.window {
 		} else {
 			draw_none
 		}
+		if !Full {
+			draw_frame
+		}
 		bool Show = Controls || Lit >= 0
 		long Now = gui.now_ms
 		if has_picture && (Show || (Full && Now - NamedAt < NAME_MS)) {
@@ -746,6 +750,23 @@ object viewer : gui.window {
 		} else {
 			C.picture_part Sx * Kw, Sy * Kh, Sw * Kw, Sh * Kh, Dx, Dy, Dw, Dh, Kept[Shown]
 		}
+	}
+
+	// the main card: the window itself, its corners rounded as the cards'
+	// are, its edge lit while it has the keys (as Cabpatch's border would be,
+	// which a borderless window hasn't): seen however the picture is, and
+	// with the tools gone too
+	void draw_frame {
+		double W = (double)C.width
+		double H = (double)C.height
+		double R = CARD_RADIUS
+		// (the corners outside the round: a thick line round the window,
+		// just outside it, its inside edge the card's rounded one)
+		C.set_color DESKTOP
+		C.set_line_width 2.0 * R
+		C.round_rectangle 0.0 - R, 0.0 - R, W + 2.0 * R, H + 2.0 * R, 2.0 * R
+		C.set_line_width 1.0
+		outline 0.0, 0.0, W, H, R
 	}
 
 	// the picture before, fitted, while At's is read (nothing, if none)
