@@ -1,0 +1,156 @@
+// exif.cby -- what a camera wrote into a JPEG photo (its EXIF): when it was
+// taken, the camera, the exposure, and which way up the photo is. Read
+// from the file's first part; a photo without any has none of it.
+
+use files
+use bytes
+
+struct exif {
+	str Taken        // "2026:11:07 19:42:10", as the camera wrote it ("" if none)
+	str Camera       // "Google Pixel 8" (its make and model)
+	str Exposure     // "f/1.8 · 1/120 s · ISO 200"
+	int Turned       // degrees it's to be turned to be the right way up (0, 90, 180, 270)
+	bool Mirrored    // and mirrored
+}
+
+// a number of Size bytes at At, in the file's order (Big: biggest byte first)
+long exif.number const bytes &B, long At, int Size, bool Big {
+	long N = 0
+	for i in Size {
+		long Which = Big ? At + (long)i : At + (long)(Size - 1 - i)
+		if Which < 0 || Which >= B.length {
+			return 0
+		}
+		N = N * 256 + (long)B[Which]
+	}
+	return N
+}
+
+// text of Count bytes at At, to its first zero
+str exif.text const bytes &B, long At, long Count {
+	str Out
+	for i in Count {
+		long Which = At + i
+		if Which >= B.length || B[Which] == 0 {
+			break
+		}
+		Out += (char)B[Which]
+	}
+	return Out.trim
+}
+
+// a fraction (two four-byte numbers) at At
+double exif.fraction const bytes &B, long At, bool Big {
+	long Top = exif.number B, At, 4, Big
+	long Bottom = exif.number B, At + 4, 4, Big
+	return Bottom == 0 ? 0.0 : (double)Top / (double)Bottom
+}
+
+// what's in a photo's EXIF (all empty if it has none)
+exif exif.read const str &Path {
+	exif E
+	if !files.exists Path {
+		return E
+	}
+	bytes All = files.read_bytes Path
+	// (a JPEG: FF D8, then its parts, each FF, a kind and its length; EXIF is
+	// the APP1 one, E1, starting "Exif")
+	if All.length < 12 || All[0] != 255 || All[1] != 216 {
+		return E
+	}
+	long At = 2
+	long Tiff = -1
+	while At + 4 < All.length && At < 262144 {
+		if All[At] != 255 {
+			break
+		}
+		int Kind = All[At + 1]
+		long Length = exif.number All, At + 2, 2, true
+		if Kind == 225 && exif.text(All, At + 4, 4) == "Exif" {
+			Tiff = At + 10
+			break
+		}
+		if Kind == 218 || Length < 2 {
+			break    // (the picture itself: no EXIF before it)
+		}
+		At += 2 + Length
+	}
+	if Tiff < 0 {
+		return E
+	}
+	bool Big = All[Tiff] == 77     // "MM": biggest byte first; "II": smallest
+	long First = exif.number All, Tiff + 4, 4, Big
+	str Make = ""
+	str Model = ""
+	long Sub = -1
+	exif.walk All, Tiff, Tiff + First, Big, E, Make, Model, Sub
+	if Sub > 0 {
+		exif.walk All, Tiff, Tiff + Sub, Big, E, Make, Model, Sub
+	}
+	// (the make, unless the model already says it: "Canon Canon EOS R6")
+	if Make.length > 0 && Model.lower.starts_with(Make.lower) {
+		E.Camera = Model.copy
+	} else {
+		E.Camera = (Make + " " + Model).trim
+	}
+	return E
+}
+
+// one list of tags (an IFD) at At: what it says, into E; the camera's
+// make and model; where the EXIF's own list is
+void exif.walk const bytes &B, long Tiff, long At, bool Big, exif &E, str &Make, str &Model, long &Sub {
+	long Count = exif.number B, At, 2, Big
+	if Count <= 0 || Count > 512 {
+		return
+	}
+	str F = ""
+	str Shutter = ""
+	str Iso = ""
+	for i in Count {
+		long Entry = At + 2 + (long)i * 12
+		long Tag = exif.number B, Entry, 2, Big
+		long Type = exif.number B, Entry + 2, 2, Big
+		long N = exif.number B, Entry + 4, 4, Big
+		long Value = Entry + 8
+		// (more than four bytes: elsewhere, at the offset given)
+		bool Outside = (Type == 2 && N > 4) || Type == 5 || Type == 10
+		long Where = Outside ? Tiff + exif.number(B, Value, 4, Big) : Value
+		if Tag == 271 {
+			Make = exif.text B, Where, N
+		} else if Tag == 272 {
+			Model = exif.text B, Where, N
+		} else if Tag == 274 {
+			long O = exif.number B, Value, 2, Big
+			E.Turned = O == 3 || O == 4 ? 180 : (O == 6 || O == 7 ? 90 : (O == 5 || O == 8 ? 270 : 0))
+			E.Mirrored = O == 2 || O == 4 || O == 5 || O == 7
+		} else if Tag == 34665 {
+			Sub = exif.number B, Value, 4, Big
+		} else if Tag == 36867 {
+			E.Taken = exif.text B, Where, N
+		} else if Tag == 33437 {
+			double V = exif.fraction B, Where, Big
+			if V > 0.0 {
+				F = "f/" + V.text(1)
+			}
+		} else if Tag == 33434 {
+			double V = exif.fraction B, Where, Big
+			if V > 0.0 && V < 1.0 {
+				Shutter = "1/" + ((long)(1.0 / V + 0.5)).text + " s"
+			} else if V >= 1.0 {
+				Shutter = V.text(1) + " s"
+			}
+		} else if Tag == 34855 {
+			Iso = "ISO " + exif.number(B, Value, 2, Big).text
+		}
+	}
+	list str Parts
+	list str Said = {F, Shutter, Iso}
+	for P in Said {
+		if P.length > 0 {
+			Parts.add P.copy
+		}
+	}
+	if Parts.length > 0 {
+		E.Exposure = Parts.join " · "
+	}
+}

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cabview
+GenericName=Photo viewer
+Comment=Look at photos and pictures, one at a time
+Exec=cabview %f
+Icon=image-viewer
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/jpeg;image/png;image/gif;image/bmp;image/webp;image/x-tga;image/x-portable-anymap;image/x-portable-pixmap;image/x-portable-graymap;image/x-portable-bitmap;image/vnd.adobe.photoshop;image/x-hdr;
+Keywords=photo;picture;image;viewer;
