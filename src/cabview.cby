@@ -24,8 +24,13 @@
 //	Escape, Q           back out of what's open; else close
 //
 // Pictures: JPEG, PNG, GIF (its first frame), BMP, TGA and SVG. A photo
-// the camera turned (its EXIF) is shown the right way up. The pictures
-// either side are read ahead, so the next one is there at once.
+// the camera turned (its EXIF) is shown the right way up.
+//
+// Quick: pictures are read by workers, on threads of their own, so the
+// window never waits. Each is read the size of the screen (a JPEG read
+// smaller as it's read, by libjpeg-turbo), and the GPU scales it; its whole
+// size is read only when it's zoomed into. Those either side, more of them
+// the way you're going, are read ahead, so the next one is there at once.
 
 use gui
 use images
@@ -37,9 +42,11 @@ use dates
 use processes
 use local look
 use local exif
+use threads
 
-const int AHEAD = 2                // pictures read ahead, each way
-const int BIGGEST = 8192           // a picture's longest side, as shown (larger ones made this size)
+const int AHEAD = 8                // pictures read ahead, the way you're going
+const int BEHIND = 3               // and kept, the way you came
+const int READERS = 3              // workers reading pictures at once
 const long QUIET_MS = 2500         // the tools go once the mouse has been still this long
 const long NAME_MS = 2000          // full screen: the name shown this long, a picture's first
 const long SLIDE_MS = 4000         // a slideshow's pictures, this long each
@@ -162,6 +169,34 @@ bool has_program const str &Name {
 
 // a part of the window that does something when it's clicked, or pressed
 // with the keys
+// a worker that reads a picture: the size of the screen (or as big as
+// asked), the right way up, as its camera said; handed on with
+// tell_picture, or told "none" if it can't be read
+object reader : threads.worker {
+	str Path
+	int WantW
+	int WantH
+
+	void work {
+		images.picture P
+		if gui.is_picture Path {
+			P = images.load_near Path, WantW, WantH
+		}
+		if P.is_empty {
+			tell "none"
+			return
+		}
+		exif E = exif.read Path
+		if E.Mirrored {
+			P = P.mirrored
+		}
+		if E.Turned != 0 {
+			P = P.turned((double)E.Turned)
+		}
+		tell_picture P
+	}
+}
+
 struct zone {
 	double X
 	double Y
@@ -175,13 +210,22 @@ object viewer : gui.window {
 	list str Files
 	int At = -1
 	// what's been read: the pictures, the right way up, by their paths (the
-	// one shown and those either side)
+	// one shown and those either side), each the size of the screen, or
+	// bigger once it's been zoomed into
 	list str KeptPaths
 	list images.picture Kept
-	list int KeptW               // their own sizes (before any made smaller to be shown)
-	list int KeptH
-	int Shown = -1               // the one shown, in Kept (-1: none could be read)
+	list str Failed              // those that couldn't be read
+	int Shown = -1               // the one drawn, in Kept: At's, or the one before while At's is read
+	int CurW                     // At's own size, the right way up (0: not known yet)
+	int CurH
+	bool CurPicture              // At's file is a picture, by its first bytes
+	int Going = 1                // the way you're going: 1 on, -1 back
 	images.picture TurnedPic     // the one shown, turned by Turn
+	str TurnedOf                 // (which, and how big, TurnedPic was made from)
+	int TurnedW
+	int TurnedFor
+	reader Readers[3]            // READERS of them
+	str ReaderPaths[3]           // what each is reading ("": nothing)
 	int Turn                     // degrees it's turned, as asked (0, 90, 180, 270)
 	exif Info
 	double Zoom                  // its pixels' size on the screen (0: fitted)
@@ -214,8 +258,12 @@ object viewer : gui.window {
 		C.on_wheel wheeled
 		on_key keyed
 		every time.milliseconds(100), tick
+		for i in READERS {
+			Readers[i].on_message delivered
+			Readers[i].on_done read_more
+		}
 		Made = true
-		after time.milliseconds(30), read_ahead
+		read_more
 	}
 
 	// ---- the pictures
@@ -225,8 +273,8 @@ object viewer : gui.window {
 		Files = Given
 		KeptPaths.clear
 		Kept.clear
-		KeptW.clear
-		KeptH.clear
+		Failed.clear
+		Shown = -1
 		show_at I
 	}
 
@@ -252,58 +300,25 @@ object viewer : gui.window {
 		open_list All, I
 	}
 
-	// the picture at a path read (empty if it can't be), the right way up,
-	// and its own size
-	images.picture read const str &Path, int &W, int &H {
-		images.picture P
-		W = 0
-		H = 0
-		if !files.exists(Path) || !gui.is_picture(Path) {
-			return P
-		}
-		P = images.load Path
-		W = P.width
-		H = P.height
-		if P.width > BIGGEST || P.height > BIGGEST {
-			P = P.scaled_to_fit BIGGEST, BIGGEST
-		}
-		exif E = exif.read Path
-		if E.Mirrored {
-			P = P.mirrored
-		}
-		if E.Turned != 0 {
-			P = P.turned((double)E.Turned)
-			if E.Turned == 90 || E.Turned == 270 {
-				int Was = W
-				W = H
-				H = Was
-			}
-		}
-		return P
-	}
-
-	// where Path is in Kept (read now if it isn't)
+	// where Path is in Kept (-1: not read yet)
 	int kept const str &Path {
 		for i in KeptPaths.length {
 			if KeptPaths[i] == Path {
 				return (int)i
 			}
 		}
-		int W = 0
-		int H = 0
-		images.picture P = read Path, W, H
-		KeptPaths.add Path.copy
-		Kept.add P
-		KeptW.add W
-		KeptH.add H
-		return (int)KeptPaths.length - 1
+		return -1
 	}
 
-	// the picture at I shown (round past either end)
+	// the picture at I shown (round past either end): at once if it's been
+	// read; else the one before stays until it has
 	void show_at int I {
 		if Files.length == 0 {
 			At = -1
 			Shown = -1
+			CurW = 0
+			CurH = 0
+			CurPicture = false
 			set_title "Cabview"
 			if Made {
 				C.redraw
@@ -311,70 +326,221 @@ object viewer : gui.window {
 			return
 		}
 		int N = (int)Files.length
+		int Was = At
 		At = ((I % N) + N) % N
+		if Was >= 0 && At != Was {
+			int Step = At - Was
+			// (round the end: the short way)
+			Going = (Step > 0 && Step <= N / 2) || Step < -N / 2 ? 1 : -1
+		}
 		str Path = Files[At].copy
-		// (those no longer either side let go)
-		list str Near
-		for d in 2 * AHEAD + 1 {
-			Near.add Files[((At + (int)d - AHEAD) % N + N) % N].copy
-		}
-		int k = 0
-		while k < (int)KeptPaths.length {
-			if Near.contains KeptPaths[k] {
-				k++
-			} else {
-				KeptPaths.remove_at k
-				Kept.remove_at k
-				KeptW.remove_at k
-				KeptH.remove_at k
-			}
-		}
-		Shown = kept Path
-		if Kept[Shown].is_empty {
-			Shown = -1
-		}
+		// its size, from its first bytes (an SVG's once it's drawn)
+		CurPicture = files.exists(Path) && gui.is_picture(Path)
+		CurW = CurPicture ? images.file_width(Path) : 0
+		CurH = CurPicture ? images.file_height(Path) : 0
 		Info = exif.read Path
+		if Info.Turned == 90 || Info.Turned == 270 {
+			int W = CurW
+			CurW = CurH
+			CurH = W
+		}
 		Turn = 0
 		Zoom = 0.0
+		int K = kept Path
+		if K >= 0 {
+			Shown = K
+			if CurW == 0 {
+				CurW = Kept[K].width
+				CurH = Kept[K].height
+			}
+		}
+		let_go
 		NamedAt = gui.now_ms
 		set_title name_of(Path) + " — Cabview"
 		if Made {
 			C.redraw
-			// (those either side read once it's shown)
-			after time.milliseconds(30), read_ahead
+			read_more
 		}
 	}
 
-	// one picture either side read, if one isn't yet: then the next, later
-	void read_ahead {
-		if Files.length == 0 {
-			return
-		}
+	// the paths to keep, the most wanted first: At's, then those the way
+	// you're going (AHEAD of them) and the way you came (BEHIND)
+	list str wanted {
+		list str Out
 		int N = (int)Files.length
-		for d in AHEAD {
-			for Way in 2 {
-				int Step = Way == 0 ? (int)d + 1 : -(int)d - 1
-				str Path = Files[((At + Step) % N + N) % N].copy
-				if !KeptPaths.contains(Path) {
-					kept Path
-					after time.milliseconds(10), read_ahead
-					return
+		if N == 0 || At < 0 {
+			return Out
+		}
+		Out.add Files[At].copy
+		int Most = AHEAD > BEHIND ? AHEAD : BEHIND
+		for d in Most {
+			list int Ways = {Going, -Going}
+			for Way in Ways {
+				int Far = Way == Going ? AHEAD : BEHIND
+				if (int)d < Far {
+					str Path = Files[((At + Way * ((int)d + 1)) % N + N) % N].copy
+					if !Out.contains(Path) {
+						Out.add Path
+					}
+				}
+			}
+		}
+		return Out
+	}
+
+	// those no longer wanted let go (but not the one drawn)
+	void let_go {
+		list str Want = wanted
+		str Drawn = Shown >= 0 ? KeptPaths[Shown].copy : ""
+		int k = 0
+		while k < (int)KeptPaths.length {
+			if Want.contains(KeptPaths[k]) || KeptPaths[k] == Drawn {
+				k++
+			} else {
+				KeptPaths.remove_at k
+				Kept.remove_at k
+				if Shown > k {
+					Shown--
 				}
 			}
 		}
 	}
 
-	bool has_picture const {
-		return Shown >= 0
+	// the size At's picture is wanted, as it's shown now: the screen's (at
+	// least), or as zoomed, up to its own
+	int want_w {
+		int W = C.width > 1920 ? C.width : 1920
+		if Zoom > 0.0 && CurW > 0 {
+			int Z = (int)((double)CurW * Zoom + 0.5)
+			W = Z > W ? Z : W
+		}
+		return W
 	}
 
-	// the picture as shown: turned, if it's been turned
+	int want_h {
+		int H = C.height > 1200 ? C.height : 1200
+		if Zoom > 0.0 && CurH > 0 {
+			int Z = (int)((double)CurH * Zoom + 0.5)
+			H = Z > H ? Z : H
+		}
+		return H
+	}
+
+	// whether At's picture, as read, has fewer pixels than it's shown with
+	bool needs_more {
+		if At < 0 || CurW == 0 {
+			return false
+		}
+		str Path = Files[At].copy
+		int K = kept Path
+		if K < 0 {
+			return false
+		}
+		int Has = Kept[K].width > Kept[K].height ? Kept[K].width : Kept[K].height
+		int Own = CurW > CurH ? CurW : CurH
+		double S = scale
+		int Shows = (int)((double)Own * (S > 1.0 ? 1.0 : S))
+		return Has < Shows - 2 && Has < Own
+	}
+
+	// idle readers given what's wanted and not read, the most wanted first
+	void read_more {
+		if !Made {
+			return
+		}
+		list str Want = wanted
+		for Path in Want {
+			bool Wanted = kept(Path) < 0 && !Failed.contains(Path)
+			// (At's, read again bigger once it's zoomed into)
+			bool Bigger = Path == Files[At] && needs_more
+			if !Wanted && !Bigger {
+				continue
+			}
+			bool Reading = false
+			int Idle = -1
+			for i in READERS {
+				if ReaderPaths[i] == Path {
+					Reading = true
+				}
+				if Idle < 0 && ReaderPaths[i].length == 0 && Readers[i].is_done {
+					Idle = (int)i
+				}
+			}
+			if Reading {
+				continue
+			}
+			if Idle < 0 {
+				return
+			}
+			ReaderPaths[Idle] = Path.copy
+			bool Big = Path == Files[At]
+			Readers[Idle].Path = Path.copy
+			Readers[Idle].WantW = Big ? want_w : (C.width > 1920 ? C.width : 1920)
+			Readers[Idle].WantH = Big ? want_h : (C.height > 1200 ? C.height : 1200)
+			Readers[Idle].start
+		}
+	}
+
+	// a reader's picture (or "none"): kept, if it's still wanted
+	void delivered {
+		for i in READERS {
+			bool Got = Readers[i].has_picture
+			str Said = Got ? "" : Readers[i].message
+			if !Got && Said.length == 0 {
+				continue
+			}
+			str Path = ReaderPaths[i].copy
+			ReaderPaths[i] = ""
+			images.picture P
+			if Got {
+				P = Readers[i].picture
+			} else {
+				Failed.add Path.copy
+			}
+			// (still wanted, and bigger than what's kept, if any)
+			if Got && wanted.contains(Path) {
+				int K = kept Path
+				if K < 0 {
+					KeptPaths.add Path.copy
+					Kept.add P
+				} else if P.width > Kept[K].width {
+					Kept[K] = P
+					TurnedOf = ""
+				}
+			}
+			if At >= 0 && Path == Files[At] {
+				int K = kept Path
+				if K >= 0 {
+					Shown = K
+					if CurW == 0 {
+						// (an SVG: its size as drawn)
+						CurW = Kept[K].width
+						CurH = Kept[K].height
+					}
+				}
+				C.redraw
+			}
+		}
+		// (the reader that told it is given more once it's done: on_done)
+		read_more
+	}
+
+	bool has_picture const {
+		return At >= 0 && CurPicture && CurW > 0 && !Failed.contains(Files[At])
+	}
+
+	// At's picture read, and drawn (not the one before)
+	bool ready const {
+		return Shown >= 0 && At >= 0 && KeptPaths[Shown] == Files[At]
+	}
+
+	// the picture as shown, in its own pixels: turned, if it's been turned
 	int shown_w const {
-		return Turn == 90 || Turn == 270 ? Kept[Shown].height : Kept[Shown].width
+		return Turn == 90 || Turn == 270 ? CurH : CurW
 	}
 
 	int shown_h const {
-		return Turn == 90 || Turn == 270 ? Kept[Shown].width : Kept[Shown].height
+		return Turn == 90 || Turn == 270 ? CurW : CurH
 	}
 
 	// turned a quarter (Step 1: right; -1: left)
@@ -383,9 +549,6 @@ object viewer : gui.window {
 			return
 		}
 		Turn = ((Turn + 90 * Step) % 360 + 360) % 360
-		if Turn != 0 {
-			TurnedPic = Kept[Shown].turned((double)Turn)
-		}
 		Zoom = 0.0
 		C.redraw
 	}
@@ -443,6 +606,7 @@ object viewer : gui.window {
 			Cy = Py - (Y - area_h / 2.0) / After
 		}
 		C.redraw
+		read_more
 	}
 
 	// a point of the window, as a pixel of the picture (across, down)
@@ -488,6 +652,9 @@ object viewer : gui.window {
 		C.fill_with Full ? "#000000" : DESKTOP
 		if has_picture {
 			draw_picture
+		} else if At >= 0 && CurPicture && !Failed.contains(Files[At]) {
+			// (an SVG being drawn: its size isn't known till it is)
+			draw_before
 		} else {
 			draw_none
 		}
@@ -554,12 +721,44 @@ object viewer : gui.window {
 			Dy = 0.0
 			Dh = Ah
 		}
-		if Turn != 0 {
-			C.picture_part Sx, Sy, Sw, Sh, Dx, Dy, Dw, Dh, TurnedPic
-		} else {
-			C.picture_part Sx, Sy, Sw, Sh, Dx, Dy, Dw, Dh, Kept[Shown]
-		}
 		C.part "image", name_of(Files[At]), Dx, Dy, Dw, Dh
+		if !ready {
+			// (still being read: the one before, fitted, until it is)
+			draw_before
+			return
+		}
+		if needs_more {
+			after time.milliseconds(1), read_more
+		}
+		// (what's read can be smaller than its own size: the part of it
+		// that shows, in its pixels)
+		if Turn != 0 && (TurnedOf != KeptPaths[Shown] || TurnedW != Kept[Shown].width || TurnedFor != Turn) {
+			TurnedPic = Kept[Shown].turned((double)Turn)
+			TurnedOf = KeptPaths[Shown].copy
+			TurnedW = Kept[Shown].width
+			TurnedFor = Turn
+		}
+		double Kw = (double)(Turn != 0 ? TurnedPic.width : Kept[Shown].width) / Pw
+		double Kh = (double)(Turn != 0 ? TurnedPic.height : Kept[Shown].height) / Ph
+		if Turn != 0 {
+			C.picture_part Sx * Kw, Sy * Kh, Sw * Kw, Sh * Kh, Dx, Dy, Dw, Dh, TurnedPic
+		} else {
+			C.picture_part Sx * Kw, Sy * Kh, Sw * Kw, Sh * Kh, Dx, Dy, Dw, Dh, Kept[Shown]
+		}
+	}
+
+	// the picture before, fitted, while At's is read (nothing, if none)
+	void draw_before {
+		if Shown < 0 {
+			return
+		}
+		double Pw = (double)Kept[Shown].width
+		double Ph = (double)Kept[Shown].height
+		double K = area_w / Pw
+		double Kh = area_h / Ph
+		K = Kh < K ? Kh : K
+		K = K > 1.0 ? 1.0 : K
+		C.picture_scaled (area_w - Pw * K) / 2.0, (area_h - Ph * K) / 2.0, Pw * K, Ph * K, Kept[Shown]
 	}
 
 	// nothing to show: a card saying so, and how to open one
@@ -589,7 +788,7 @@ object viewer : gui.window {
 	// the name card: top left
 	void draw_name {
 		str Name = name_of Files[At]
-		str Line = (At + 1).text + " of " + Files.length.text + " · " + KeptW[Shown].text + " × " + KeptH[Shown].text
+		str Line = (At + 1).text + " of " + Files.length.text + " · " + CurW.text + " × " + CurH.text
 		Line = Line + " · " + size_text(files.size(Files[At]))
 		C.set_font "Sans Bold 14"
 		double Nw = C.text_width Name
@@ -743,7 +942,7 @@ object viewer : gui.window {
 		list str Labels
 		list str Values
 		Labels.add "Size"
-		Values.add KeptW[Shown].text + " × " + KeptH[Shown].text
+		Values.add CurW.text + " × " + CurH.text
 		Labels.add "File"
 		str Kind = name_of(Files[At]).lower
 		long Dot = -1
@@ -1085,6 +1284,7 @@ object viewer : gui.window {
 		println "details:", Details, "full:", Full, "slides:", Slides
 		println "controls:", Controls
 		println "kept:", KeptPaths.length
+		println "read:", ready ? Kept[Shown].width.text + "x" + Kept[Shown].height.text : "not yet"
 		if has_picture {
 			println "taken:", taken_text
 			println "camera:", Info.Camera

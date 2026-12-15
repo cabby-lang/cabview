@@ -19,7 +19,7 @@ fail() { echo "FAIL: $*"; echo "--- it said"; echo "$Out"; exit 1; }
 ok() { echo "ok   $*"; }
 shot() { [ -n "$SHOTS" ] && echo "shot $SHOTS/$1.png;" || true; }
 run() {
-	Out=$(CABBY_GUI_SCRIPT="wait 300; $2 close" "$VIEW" "$1" 2>&1) || fail "it ran: $Out"
+	Out=$(CABBY_GUI_SCRIPT="pause 400; wait 300; $2 pause 300; wait 10; close" "$VIEW" "$1" 2>&1) || fail "it ran: $Out"
 	case $Out in *panic*) fail "it stopped" ;; esac
 }
 has() { printf '%s\n' "$Out" | grep -qF -- "$1" || fail "$2"; }
@@ -29,6 +29,7 @@ run "$PICS/beach 2.jpg" "$(shot rest) point 1 600 400; wait 50; $(shot moved) ke
 has "files: 4" "the pictures in its folder: four"
 has "at: 1 beach 2.jpg" "beach 2 first (before beach 10, as people sort them)"
 has "shown: 240x320" "turned the right way up, as the camera said (stored 320 x 240)"
+has "read: 240x320" "read by a worker, the right way up"
 has "camera: Google Pixel 8" "the camera"
 has "exposure: f/1.8 · 1/120 s · ISO 200" "the exposure"
 has "taken: Sat 7 Nov 2026, 7:42 pm" "when it was taken"
@@ -73,6 +74,30 @@ run "$PICS" "key s; wait 4200;"
 has "at: 2 beach 10.png" "a folder, from its first; S: the slideshow on to the next after 4 seconds"
 has "slides: true" "the slideshow on"
 ok "a folder, and a slideshow"
+
+# a big photo: read the size of the screen, and its whole size once it's
+# shown at it (1: its own size)
+BIG=$(mktemp -d)
+trap 'rm -rf "$BIG"' EXIT
+cat >"$BIG/make.cby" <<'MAKE'
+use images
+int main {
+	images.picture P = images.new 4800, 3200
+	P.fill_with "#c85a5a"
+	P.set_color "#f9e27a"
+	P.fill_rectangle 1200, 800, 2400, 1600
+	P.save "big.jpg"
+	return 0
+}
+MAKE
+(cd "$BIG" && cabby make.cby) || fail "a big photo made, to test with"
+run "$BIG/big.jpg" ""
+has "shown: 4800x3200" "the big photo's own size known"
+has "read: 2400x1600" "the big photo read the size of the screen (a half), not whole"
+run "$BIG/big.jpg" "key 1; pause 1500;"
+has "zoom: 100%" "its own size"
+has "read: 4800x3200" "zoomed to its own size: read whole"
+ok "a big photo: read the size of the screen, and whole once it's zoomed into"
 
 # the name and the tools: shown when the mouse moves, gone when it's still
 run "$PICS/small.bmp" "point 1 600 400; wait 1000;"
