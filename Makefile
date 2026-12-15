@@ -9,7 +9,7 @@
 #   make default     Cabview made what opens pictures, for you (xdg-mime)
 #   sudo make uninstall   takes it out again
 #
-# Needs Cabby 1.89.0 or newer.
+# Needs Cabby 1.89.1 or newer (and libjpeg-turbo, for quick JPEGs).
 
 CABBY   ?= cabby
 PREFIX  ?= /usr/local

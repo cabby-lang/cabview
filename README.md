@@ -24,8 +24,17 @@ path and show the folder in CabRider.
 
 The other pictures in its folder come with it, in the order people sort
 them (`beach 2` before `beach 10`). Photos are turned the right way up, as
-the camera said. The pictures either side are read ahead, so going to the
-next is quick.
+the camera said.
+
+It's quick: holding Right goes through a folder of big photos like a film.
+Pictures are read by three workers on threads of their own, so the window
+never waits for one. Each is read the size of the screen, and the graphics
+card scales it; a picture's whole size is read only when you zoom into it.
+The next eight the way you're going, and three the way you came, are read
+ahead. JPEGs are read by libjpeg-turbo when it's installed (most Linux
+systems have it: `libturbojpeg0` on Debian, `libjpeg-turbo` on Arch), at a
+half or a quarter of their size as they're read; without it they're read
+whole, more slowly.
 
 ## Keys
 
@@ -56,7 +65,7 @@ a double click goes between fit and 100%.
 
 ## Installing
 
-Cabby 1.89.0 or newer needs to be installed first. Then:
+Cabby 1.89.1 or newer needs to be installed first. Then:
 
 ```
 make
