@@ -68,7 +68,9 @@ a double click goes between fit and 100%.
 It's drawn with the desktop's look (Cabby's, `~/.config/cabby/look`, which
 Cabpatch writes): in Cabpatch's Cabby style, cards apart and round, the
 desktop showing between them; in its minimal style, one window, square and
-plain. A change to the look (in Cabsettings, or `cabpatch.look` in
+plain, though what floats over the picture (its name, the tools, the
+details) keeps round corners, and nothing lights up for the keys (Cabpatch's
+tile does that). A change to the look (in Cabsettings, or `cabpatch.look` in
 config.cby) shows within a couple of seconds.
 
 ## Installing
