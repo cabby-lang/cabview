@@ -796,7 +796,9 @@ object viewer : gui.window {
 		C.set_font "Sans 13"
 		double Cw = C.text_width(Line) + 48.0
 		Cw = Cw < 360.0 ? 360.0 : Cw
-		look.card_at C, (W - Cw) / 2.0, H / 2.0 - 48.0, Cw, 96.0
+		C.set_color CARD
+		double R = floating
+		C.fill_round_rectangle (W - Cw) / 2.0, H / 2.0 - 48.0, Cw, 96.0, R
 		look.icon C, "image", W / 2.0 - 12.0, H / 2.0 - 36.0, 24.0, SUBTEXT
 		C.set_font "Sans Bold 14"
 		C.set_color TEXT
@@ -819,8 +821,9 @@ object viewer : gui.window {
 		double W = (Nw > Lw ? Nw : Lw) + 28.0
 		W = W > 440.0 ? 440.0 : W
 		C.set_color Full ? "@background/72" : "@card/92"
-		C.fill_round_rectangle 16.0, 16.0, W, 54.0, look.card_radius
-		outline 16.0, 16.0, W, 54.0, look.card_radius
+		double R = floating
+		C.fill_round_rectangle 16.0, 16.0, W, 54.0, R
+		outline 16.0, 16.0, W, 54.0, R
 		C.set_font "Sans Bold 14"
 		C.set_color TEXT
 		C.write 30.0, 24.0, look.fitted(C, Name, W - 28.0)
@@ -833,13 +836,27 @@ object viewer : gui.window {
 	// a card's edge: lit on every card while the window has the keys (as
 	// Cabpatch's border would be round the whole window, which a borderless
 	// one hasn't), plain without: as CabRider's and Cabemu's cards are
+	// a floating card's edge: lit while it has the keys (with the look's
+	// cards off, the minimal style's, never: Cabpatch's tile shows that)
 	str edge {
-		return has_focus ? ACCENT.copy : BORDER.copy
+		return lit ? ACCENT.copy : BORDER.copy
+	}
+
+	bool lit {
+		return has_focus && look.cards
+	}
+
+	// the corners of what floats over the picture (its name, the tools, the
+	// details): the cards', or, with square cards (the minimal style's),
+	// round still, as nothing over a picture is better square
+	double floating {
+		double R = look.card_radius
+		return R > 0.0 ? R : 10.0
 	}
 
 	// a card's outline, in the edge's color: two pixels lit, one plain
 	void outline double X, double Y, double W, double H, double Radius {
-		bool Lit = has_focus
+		bool Lit = lit
 		double In = Lit ? 1.0 : 0.5
 		str Edge = edge
 		C.set_color Edge
@@ -869,7 +886,7 @@ object viewer : gui.window {
 	void round_button double X, double Y, const str &Icon, const str &Name, const str &Does {
 		C.set_color "@card/92"
 		C.fill_circle X + 24.0, Y + 24.0, 24.0
-		bool Lit = has_focus
+		bool Lit = lit
 		str Edge = edge
 		C.set_color Edge
 		C.set_line_width Lit ? 2.0 : 1.0
@@ -946,8 +963,10 @@ object viewer : gui.window {
 		double X = (double)C.width - W - 16.0
 		double Y = 16.0
 		double H = (double)C.height - 32.0
-		str Edge = edge
-		look.card_edged C, X, Y, W, H, Edge
+		double R = floating
+		C.set_color CARD
+		C.fill_round_rectangle X, Y, W, H, R
+		outline X, Y, W, H, R
 		C.set_font "Sans Bold 15"
 		C.set_color TEXT
 		C.write X + 18.0, Y + 18.0, "Details"
