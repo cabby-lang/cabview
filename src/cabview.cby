@@ -759,7 +759,7 @@ object viewer : gui.window {
 	void draw_frame {
 		double W = (double)C.width
 		double H = (double)C.height
-		double R = CARD_RADIUS
+		double R = look.card_radius
 		// (the corners outside the round: a thick line round the window,
 		// just outside it, its inside edge the card's rounded one)
 		C.set_color DESKTOP
@@ -818,9 +818,9 @@ object viewer : gui.window {
 		double Lw = C.text_width Line
 		double W = (Nw > Lw ? Nw : Lw) + 28.0
 		W = W > 440.0 ? 440.0 : W
-		C.set_color Full ? "#11111bb8" : "#1e1e2eeb"
-		C.fill_round_rectangle 16.0, 16.0, W, 54.0, CARD_RADIUS
-		outline 16.0, 16.0, W, 54.0, CARD_RADIUS
+		C.set_color Full ? "@background/72" : "@card/92"
+		C.fill_round_rectangle 16.0, 16.0, W, 54.0, look.card_radius
+		outline 16.0, 16.0, W, 54.0, look.card_radius
 		C.set_font "Sans Bold 14"
 		C.set_color TEXT
 		C.write 30.0, 24.0, look.fitted(C, Name, W - 28.0)
@@ -858,7 +858,7 @@ object viewer : gui.window {
 		double W = C.text_width(Words) + 28.0
 		double X = (area_w - W) / 2.0
 		double Y = (double)C.height - (Controls ? 112.0 : 52.0)
-		C.set_color "#11111bb8"
+		C.set_color "@background/72"
 		C.fill_round_rectangle X, Y, W, 32.0, 10.0
 		C.set_color TEXT
 		double Middle = area_w / 2.0
@@ -867,7 +867,7 @@ object viewer : gui.window {
 
 	// a round button: an icon, ringed by a card
 	void round_button double X, double Y, const str &Icon, const str &Name, const str &Does {
-		C.set_color "#1e1e2eeb"
+		C.set_color "@card/92"
 		C.fill_circle X + 24.0, Y + 24.0, 24.0
 		bool Lit = has_focus
 		str Edge = edge
@@ -906,7 +906,7 @@ object viewer : gui.window {
 		double W = 6.0 + 44.0 + 60.0 + 44.0 + 9.0 + 88.0 + 9.0 + 44.0 * 5.0 + 6.0
 		double X = (Aw - W) / 2.0
 		double Y = H - 18.0 - 56.0
-		C.set_color "#1e1e2eeb"
+		C.set_color "@card/92"
 		C.fill_round_rectangle X, Y, W, 56.0, 14.0
 		outline X, Y, W, 56.0, 14.0
 		double At2 = X + 6.0

@@ -63,9 +63,17 @@ Everything can be done from the keyboard.
 With the mouse: the wheel zooms, dragging moves about a zoomed picture, and
 a double click goes between fit and 100%.
 
+## Its look
+
+It's drawn with the desktop's look (Cabby's, `~/.config/cabby/look`, which
+Cabpatch writes): in Cabpatch's Cabby style, cards apart and round, the
+desktop showing between them; in its minimal style, one window, square and
+plain. A change to the look (in Cabsettings, or `cabpatch.look` in
+config.cby) shows within a couple of seconds.
+
 ## Installing
 
-Cabby 1.89.2 or newer needs to be installed first. Then:
+Cabby 1.93.0 or newer needs to be installed first. Then:
 
 ```
 make
