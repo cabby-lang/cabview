@@ -75,7 +75,7 @@ config.cby) shows within a couple of seconds.
 
 ## Installing
 
-Cabby 1.93.0 or newer needs to be installed first. Then:
+Cabby 1.96.0 or newer needs to be installed first. Then:
 
 ```
 make
