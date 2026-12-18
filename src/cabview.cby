@@ -43,13 +43,13 @@ use processes
 use local look
 use local exif
 use threads
+use settings
 
 const int AHEAD = 8                // pictures read ahead, the way you're going
 const int BEHIND = 3               // and kept, the way you came
 const int READERS = 3              // workers reading pictures at once
 const long QUIET_MS = 2500         // the tools go once the mouse has been still this long
 const long NAME_MS = 2000          // full screen: the name shown this long, a picture's first
-const long SLIDE_MS = 4000         // a slideshow's pictures, this long each
 const double DETAILS_W = 320.0     // the details card
 
 // whether a file's name is a picture's
@@ -237,6 +237,8 @@ object viewer : gui.window {
 	bool Details
 	bool Full
 	bool Slides
+	long SlideMs                 // a slideshow's pictures, this long each (its settings: slides 4)
+	str Backdrop                 // behind a picture (its settings: behind look, black, grey or white)
 	long SlideAt
 	long NamedAt                 // when its name was last shown (full screen)
 	str Said                     // a word for a moment ("Copied")
@@ -248,6 +250,12 @@ object viewer : gui.window {
 	bool Made                    // its window made: drawn when it changes
 
 	void build {
+		// its settings (Cabsettings' Programs page sets them too): a
+		// slideshow's pictures, this many seconds each; and behind a picture
+		int Seconds = settings.number "cabview", "slides", 4
+		SlideMs = (long)(Seconds < 1 ? 1 : (Seconds > 60 ? 60 : Seconds)) * 1000
+		str Behind = settings.get "cabview", "behind", "look"
+		Backdrop = Behind == "black" ? "#000000" : (Behind == "white" ? "#ffffff" : (Behind == "grey" ? "#808080" : DESKTOP.copy))
 		// (a picture's name, if one was opened before the window was made)
 		set_title At >= 0 ? name_of(Files[At]) + " — Cabview" : "Cabview"
 		set_size 1200, 800
@@ -651,7 +659,7 @@ object viewer : gui.window {
 
 	void draw {
 		Zones.clear
-		C.fill_with Full ? "#000000" : DESKTOP
+		C.fill_with Full ? "#000000" : Backdrop
 		if has_picture {
 			draw_picture
 		} else if At >= 0 && CurPicture && !Failed.contains(Files[At]) {
@@ -1332,7 +1340,7 @@ object viewer : gui.window {
 			Said = ""
 			Again = true
 		}
-		if Slides && Now - SlideAt >= SLIDE_MS {
+		if Slides && Now - SlideAt >= SlideMs {
 			SlideAt = Now
 			show_at At + 1
 		}
