@@ -1121,6 +1121,7 @@ object viewer : gui.window {
 		} else if Does == "slides" {
 			Slides = !Slides
 			SlideAt = Now
+			gui.keep_screen_on Slides   // (not locked, or off, while it shows)
 			say Slides ? "Slideshow: S stops it" : "Slideshow stopped"
 		} else if Does == "details" {
 			Details = !Details
@@ -1191,6 +1192,7 @@ object viewer : gui.window {
 				Details = false
 			} else if Slides {
 				Slides = false
+				gui.keep_screen_on false
 			} else if Full {
 				act "full"
 				return
