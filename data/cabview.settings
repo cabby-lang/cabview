@@ -1,0 +1,6 @@
+// Cabview's settings, as Cabsettings' Programs page shows them (use
+// settings): kept in ~/.config/cabview/settings, read as it starts
+name Cabview
+icon image
+slides | number 1 30 | 4 | Each picture in a slideshow (seconds)
+behind | choice look black grey white | look | Behind a picture

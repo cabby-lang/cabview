@@ -9,7 +9,7 @@
 #   make default     Cabview made what opens pictures, for you (xdg-mime)
 #   sudo make uninstall   takes it out again
 #
-# Needs Cabby 1.96.0 or newer (a slideshow keeps the screen on; and libjpeg-turbo, for quick JPEGs).
+# Needs Cabby 1.99.0 or newer (its settings: the settings library; a slideshow keeps the screen on; and libjpeg-turbo, for quick JPEGs).
 
 CABBY   ?= cabby
 PREFIX  ?= /usr/local
@@ -31,6 +31,7 @@ test: cabview
 install: cabview
 	install -Dm755 cabview $(DESTDIR)$(PREFIX)/bin/cabview
 	install -Dm644 cabview.desktop $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop
+	install -Dm644 data/cabview.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings
 	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
 
 default:
@@ -38,6 +39,7 @@ default:
 
 uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabview $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop
+	rm -f $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings
 
 clean:
 	rm -f cabview

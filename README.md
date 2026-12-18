@@ -63,6 +63,12 @@ Everything can be done from the keyboard.
 With the mouse: the wheel zooms, dragging moves about a zoomed picture, and
 a double click goes between fit and 100%.
 
+**Its settings** are kept in `~/.config/cabview/settings` and shown on
+Cabsettings' Programs page too (`make install` puts its description in
+`share/cabby/settings`): how long each picture shows in a slideshow (1 to
+30 seconds), and what's behind a picture (the look's background, black,
+grey or white). Read as it starts.
+
 ## Its look
 
 It's drawn with the desktop's look (Cabby's, `~/.config/cabby/look`, which
@@ -75,7 +81,7 @@ config.cby) shows within a couple of seconds.
 
 ## Installing
 
-Cabby 1.96.0 or newer needs to be installed first. Then:
+Cabby 1.99.0 or newer needs to be installed first. Then:
 
 ```
 make
