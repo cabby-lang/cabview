@@ -40,7 +40,7 @@ use shell
 use time
 use dates
 use processes
-use local look
+use look
 use local exif
 use threads
 use settings
