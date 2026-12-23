@@ -112,6 +112,9 @@ F (or F11) asks Cabpatch for full screen when Cabview runs in it.
 `make apk` makes `cabview.apk`: Cabview on a phone. It's offered in
 "Open with" for pictures (from Files, Photos, a mail), opens the one it's
 given and goes through the others beside it; the phone's Back closes it.
+Two fingers pinch to zoom; one moves a zoomed photo about, or swipes to
+the next (left) or the one before (right). A touch screen on a computer
+does the same.
 It needs Cabby with #176 (`--app-opens`), built for Android (Cabby's
 `android/README.md`). CI builds it and opens a photo with it in Android's
 emulator.

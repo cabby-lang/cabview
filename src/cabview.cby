@@ -229,6 +229,9 @@ object viewer : gui.window {
 	int Turn                     // degrees it's turned, as asked (0, 90, 180, 270)
 	exif Info
 	double Zoom                  // its pixels' size on the screen (0: fitted)
+	long PanAt                   // (a finger's swipe: when it moved last, how far across, and whether it's turned the picture)
+	double SwipeX
+	bool Swiped
 	double Cx                    // zoomed in: the middle of what shows, in its pixels
 	double Cy
 	bool Controls                // the name and the tools shown (the mouse moved)
@@ -265,6 +268,10 @@ object viewer : gui.window {
 		C.on_click clicked
 		C.on_mouse_move moved
 		C.on_wheel wheeled
+		// (fingers: two pinched zoom it; one drawn across moves it about,
+		// zoomed, or swipes to the next or the one before, fitted)
+		C.on_pan panned
+		C.on_pinch pinched
 		on_key keyed
 		on_focus focus_changed
 		every time.milliseconds(100), tick
@@ -1319,6 +1326,37 @@ object viewer : gui.window {
 			Z = Steps > 0.0 ? Z * 1.15 : Z / 1.15
 		}
 		zoom_to Z, (double)C.mouse_x, (double)C.mouse_y
+	}
+
+	// two fingers apart (or together): zoomed by as much, round them
+	void pinched {
+		if !has_picture {
+			return
+		}
+		zoom_to scale * C.pinch_scale, C.pinch_x, C.pinch_y
+	}
+
+	// a finger drawn across: zoomed in, the picture goes with it; fitted,
+	// a swipe sideways is the next (to the left) or the one before
+	void panned {
+		if !has_picture {
+			return
+		}
+		if Zoom > 0.0 {
+			pan C.pan_dx, C.pan_dy
+			return
+		}
+		long Now = gui.now_ms
+		if Now - PanAt > 250 {
+			SwipeX = 0.0
+			Swiped = false
+		}
+		PanAt = Now
+		SwipeX += C.pan_dx
+		if !Swiped && (SwipeX > 80.0 || SwipeX < -80.0) {
+			Swiped = true
+			act SwipeX < 0.0 ? "next" : "before"
+		}
 	}
 
 	// ---- time

@@ -54,6 +54,14 @@ run "$PICS/beach 2.jpg" "key left;"
 has "at: 4 small.bmp" "Left from the first: round to the last"
 ok "the keys: Right, Left (round the ends), End, 1 (its own size), R (turned)"
 
+# fingers: a swipe to the left, the next; two pinched apart, zoomed
+# in, and a finger then moves it about
+run "$PICS/beach 2.jpg" "pan 1 -50 0; pan 1 -50 2; pan 1 -40 0;"
+has "at: 2 beach 10.png" "a swipe to the left: the next"
+run "$PICS/beach 10.png" "pinch 1 600 400 2.0; pinch 1 600 400 1.5; pan 1 100 50; wait 50; $(shot pinched)"
+case $Out in *"zoom: fit"*) fail "a pinch zoomed in" ;; esac
+ok "fingers: a swipe to the next, a pinch zooms"
+
 # zoomed with the wheel, then 0; the arrows move it about, zoomed
 run "$PICS/beach 10.png" "wheel 1 600 400 3; wait 50; $(shot wheel)"
 case $Out in *"zoom: fit"*) fail "the wheel zoomed in" ;; esac
