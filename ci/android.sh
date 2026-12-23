@@ -40,6 +40,8 @@ for try in 1 2; do
 	adb shell pidof "$PKG" >/dev/null && break
 	echo "(not running: started again; it was process ${pid:-none})"
 	[ -n "$pid" ] && adb logcat -d --pid="$pid" | grep -v glBind | tail -60
+	# (what Cabby said, and any crash: by tag, as the process may be gone)
+	adb logcat -d -s cabby:V AndroidRuntime:E DEBUG:V libc:V SDL:V | tail -40
 	adb logcat -d -b crash | tail -40
 	adb shell am force-stop "$PKG"
 done
