@@ -52,11 +52,12 @@ install: cabview
 	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
 ifeq ($(shell uname -s),Darwin)
 	@# (on a Mac: Cabview.app in Applications, opened from Launchpad and the Dock)
-	$(MAKE) Cabview.app
-	mkdir -p $(DESTDIR)$(APPLICATIONS)
-	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabview.app
-	cp -R Cabview.app $(DESTDIR)$(APPLICATIONS)/Cabview.app
-	@echo "Cabview is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"
+	@# (with a Cabby that has cabby-mac-app, 1.114 or newer: else said, and left)
+	@if command -v $(CABBY_MAC_APP) > /dev/null 2>&1; then \
+		$(MAKE) Cabview.app && mkdir -p $(DESTDIR)$(APPLICATIONS) && rm -rf $(DESTDIR)$(APPLICATIONS)/Cabview.app && \
+		cp -R Cabview.app $(DESTDIR)$(APPLICATIONS)/Cabview.app && \
+		echo "Cabview is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"; \
+	else echo "No Cabview.app: this Cabby hasn't cabby-mac-app (it's in 1.114 and newer)"; fi
 endif
 
 default:
