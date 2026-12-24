@@ -33,20 +33,40 @@ check:
 test: cabview
 	tests/run.sh ./cabview
 
+# Cabview as a Mac app (Cabview.app: its icon in Launchpad, the Dock and
+# Spotlight), made by Cabby's cabby-mac-app; make install on a Mac puts it
+# in /Applications (APPLICATIONS=~/Applications: your own alone)
+APPLICATIONS ?= /Applications
+Cabview.app: cabview data/cabview.svg
+	cabby-mac-app Cabview ./cabview data/cabview.svg --files "To open and save your files there."
+
 install: cabview
-	install -Dm755 cabview $(DESTDIR)$(PREFIX)/bin/cabview
-	install -Dm644 cabview.desktop $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop
-	install -Dm644 data/cabview.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/bin/cabview)
+	install -m755 cabview $(DESTDIR)$(PREFIX)/bin/cabview
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop)
+	install -m644 cabview.desktop $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop
+	mkdir -p $(dir $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings)
+	install -m644 data/cabview.settings $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings
 	-update-desktop-database -q $(DESTDIR)$(PREFIX)/share/applications 2>/dev/null
+ifeq ($(shell uname -s),Darwin)
+	@# (on a Mac: Cabview.app in Applications, opened from Launchpad and the Dock)
+	$(MAKE) Cabview.app
+	mkdir -p $(DESTDIR)$(APPLICATIONS)
+	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabview.app
+	cp -R Cabview.app $(DESTDIR)$(APPLICATIONS)/Cabview.app
+	@echo "Cabview is in $(APPLICATIONS): open it from Launchpad or Spotlight (and keep it in the Dock)"
+endif
 
 default:
 	xdg-mime default cabview.desktop $(TYPES)
 
 uninstall:
+	rm -rf $(DESTDIR)$(APPLICATIONS)/Cabview.app
 	rm -f $(DESTDIR)$(PREFIX)/bin/cabview $(DESTDIR)$(PREFIX)/share/applications/cabview.desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/cabby/settings/cabview.settings
 
 clean:
 	rm -f cabview
+	rm -rf Cabview.app
 
 .PHONY: all apk check test install default uninstall clean
