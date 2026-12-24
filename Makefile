@@ -37,8 +37,10 @@ test: cabview
 # Spotlight), made by Cabby's cabby-mac-app; make install on a Mac puts it
 # in /Applications (APPLICATIONS=~/Applications: your own alone)
 APPLICATIONS ?= /Applications
+# (beside the cabby it's built with, if that's Cabby's own folder; else installed)
+CABBY_MAC_APP ?= $(if $(wildcard $(dir $(CABBY))tools/cabby-mac-app),$(dir $(CABBY))tools/cabby-mac-app,cabby-mac-app)
 Cabview.app: cabview data/cabview.svg
-	cabby-mac-app Cabview ./cabview data/cabview.svg --files "To open and save your files there."
+	$(CABBY_MAC_APP) Cabview ./cabview data/cabview.svg --files "To open and save your files there."
 
 install: cabview
 	mkdir -p $(dir $(DESTDIR)$(PREFIX)/bin/cabview)
