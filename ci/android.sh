@@ -14,7 +14,8 @@ adb wait-for-device
 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
 # (a busy emulator's "... isn't responding" dialogs, which take the taps: not shown)
 adb shell settings put global hide_error_dialogs 1 2>/dev/null || true
-adb install -r "$APK" || exit 1
+# (-g: its permissions given, as a person would when it asks to see photos)
+adb install -r -g "$APK" || exit 1
 sleep 15
 START=(-n "$PKG/org.cabby.app.CabbyActivity" -e CABVIEW_PRINT 1)
 # (a file to open, as "Open with" gives one: put in Downloads, found in
