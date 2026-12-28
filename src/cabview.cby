@@ -306,7 +306,11 @@ object viewer : gui.window {
 		list str All = pictures_in folder_of(Path)
 		// (handed over by another app on a phone: those beside it still
 		// coming in, after it)
-		Filling = Path.contains("/cache/opened/") ? folder_of(Path) : ""
+		// (or a folder being filled for it: CabRider's of a network drive's
+		// photos, fetched behind the one opened; a ".coming" there while
+		// they come)
+		str In = folder_of Path
+		Filling = Path.contains("/cache/opened/") || files.exists(In + "/.coming") || directories.exists(In + "/.coming") ? In.copy : ""
 		int I = -1
 		for i in All.length {
 			if All[i] == Path {
@@ -1373,14 +1377,28 @@ object viewer : gui.window {
 			pan C.pan_dx, C.pan_dy
 			return
 		}
+		// (a swipe: a finger drawn across, left or right, a picture's
+		// width a sixth or more. Not the fling after it, as the finger's
+		// lifted: going on, it kept the next swipe from counting, and a
+		// quick second swipe did nothing)
+		if C.flinging {
+			// (the finger's lifted: the next drawn across is a swipe anew)
+			C.stop_fling
+			SwipeX = 0.0
+			Swiped = false
+			PanAt = 0
+			return
+		}
 		long Now = gui.now_ms
-		if Now - PanAt > 250 {
+		if Now - PanAt > 100 {
 			SwipeX = 0.0
 			Swiped = false
 		}
 		PanAt = Now
 		SwipeX += C.pan_dx
-		if !Swiped && (SwipeX > 80.0 || SwipeX < -80.0) {
+		double Far = (double)C.width / 6.0
+		Far = Far < 60.0 ? 60.0 : (Far > 120.0 ? 120.0 : Far)
+		if !Swiped && (SwipeX > Far || SwipeX < -Far) {
 			Swiped = true
 			act SwipeX < 0.0 ? "next" : "before"
 		}
@@ -1421,7 +1439,12 @@ object viewer : gui.window {
 	// the folder's pictures looked at again (more of them copied in): the
 	// one shown kept, where it now is among them
 	void refill {
+		// (all come: looked at no more, once more after)
+		bool Coming = files.exists(Filling + "/.coming") || directories.exists(Filling + "/.coming")
 		list str All = pictures_in Filling
+		if !Coming && !Filling.contains("/cache/opened/") {
+			Filling = ""
+		}
 		if All.length == Files.length || At < 0 {
 			return
 		}

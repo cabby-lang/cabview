@@ -127,6 +127,24 @@ has "files: 3" "those beside it, copied in after it opened, found"
 has "at: 1 beach 2.jpg" "still the one opened"
 ok "pictures handed over: those beside the first found as they're copied in"
 
+# a folder being filled for it (CabRider's of a network drive's photos):
+# a .coming there while they come, found as they do; once it's gone, done
+NET=$BIG/net-folder
+mkdir -p "$NET"
+cp "$PICS/beach 2.jpg" "$NET/"
+printf 'beach 10.png\nsmall.bmp\n' >"$NET/.coming"
+(sleep 1; cp "$PICS/beach 10.png" "$PICS/small.bmp" "$NET/"; rm "$NET/.coming") &
+run "$NET/beach 2.jpg" "pause 1500; wait 800;"
+wait
+has "files: 3" "a folder filled behind it (its .coming): those that came, found"
+ok "a folder filled behind the one opened (a .coming there): found as they come"
+
+# a swipe: a finger drawn left, the next; and a quick second one counts
+# too (the first's fling doesn't swallow it)
+run "$PICS/beach 2.jpg" "swipe 600 400 -300 0; wait 150; swipe 600 400 -300 0; wait 300;"
+has "at: 3 " "two quick swipes left: two on"
+ok "swipes: a finger drawn left, the next; a quick second one too"
+
 # the name and the tools: shown when the mouse moves, gone when it's still
 run "$PICS/small.bmp" "point 1 600 400; wait 1000;"
 has "controls: true" "the tools and the name shown, the mouse just moved"
