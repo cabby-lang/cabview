@@ -70,12 +70,37 @@ list str pictures_in const str &Folder {
 	if !directories.exists Folder {
 		return Out
 	}
+	str In = Folder == "/" ? "" : Folder.copy
 	for Name in directories.list Folder {
 		if !Name.starts_with(".") && picture_name(Name) {
-			Out.add (Folder == "/" ? "" : Folder) + "/" + Name
+			Out.add In + "/" + Name
+		}
+	}
+	// (and those still to come, named in its .coming: a network drive's,
+	// fetched as they're wanted)
+	for Name in coming_in Folder {
+		str P = In + "/" + Name
+		if !Name.starts_with(".") && !Name.contains("/") && picture_name(Name) && !Out.contains(P) {
+			Out.add P
 		}
 	}
 	Out.sort_with name_before
+	return Out
+}
+
+// the names in a folder's .coming (a file): pictures to come, fetched as
+// they're wanted (its .wanted)
+list str coming_in const str &Folder {
+	list str Out
+	str F = Folder + "/.coming"
+	if !files.exists(F) || directories.exists(F) {
+		return Out
+	}
+	for L in files.read(F).split "\n" {
+		if L.trim.length > 0 {
+			Out.add L.trim
+		}
+	}
 	return Out
 }
 
@@ -360,6 +385,7 @@ object viewer : gui.window {
 			Going = (Step > 0 && Step <= N / 2) || Step < -N / 2 ? 1 : -1
 		}
 		str Path = Files[At].copy
+		say_wanted
 		// its size, from its first bytes (an SVG's once it's drawn)
 		CurPicture = files.exists(Path) && gui.is_picture(Path)
 		CurW = CurPicture ? images.file_width(Path) : 0
@@ -495,6 +521,13 @@ object viewer : gui.window {
 		str Mine = Files[At].copy
 		bool First = kept(Mine) < 0 && !Failed.contains(Mine)
 		for Path in Want {
+			// (one not here yet, coming: read once it's come)
+			if !files.exists(Path) {
+				if Path == Mine {
+					return
+				}
+				continue
+			}
 			bool Wanted = kept(Path) < 0 && !Failed.contains(Path)
 			// (At's, read again bigger once it's zoomed into)
 			bool Bigger = Path == Files[At] && needs_more
@@ -835,7 +868,10 @@ object viewer : gui.window {
 		double H = (double)C.height
 		str Title = "No picture"
 		str Line = "Ctrl+O opens one"
-		if Files.length > 0 && At >= 0 {
+		if Files.length > 0 && At >= 0 && !files.exists(Files[At]) && Filling.length > 0 {
+			Title = "Fetching " + name_of(Files[At]) + "…"
+			Line = "From the network drive: it shows as it comes"
+		} else if Files.length > 0 && At >= 0 {
 			Title = "Cabview can't show " + name_of(Files[At])
 			Line = "It isn't a picture it can read: JPEG, PNG, GIF, BMP, TGA or SVG"
 		}
@@ -1445,6 +1481,14 @@ object viewer : gui.window {
 		if !Coming && !Filling.contains("/cache/opened/") {
 			Filling = ""
 		}
+		// (the one shown, come: shown now; those round it, read)
+		if At >= 0 && At < Files.length && !CurPicture && files.exists(Files[At]) {
+			show_at At
+			read_more
+			C.redraw
+		} else if At >= 0 {
+			read_more
+		}
 		if All.length == Files.length || At < 0 {
 			return
 		}
@@ -1462,6 +1506,30 @@ object viewer : gui.window {
 		At = I
 		read_more
 		C.redraw
+	}
+
+	// the pictures it wants now, for whatever fetches them (a folder still
+	// filling, on demand: its .wanted): the one shown, and the ten either
+	// side, nearest first
+	void say_wanted {
+		if Filling.length == 0 || At < 0 || !files.exists(Filling + "/.coming") || directories.exists(Filling + "/.coming") {
+			return
+		}
+		list str Names
+		int N = (int)Files.length
+		Names.add name_of(Files[At])
+		for d in 1 to 10 {
+			if (long)(d * 2) >= (long)N {
+				break
+			}
+			Names.add name_of(Files[((At + (int)d) % N + N) % N])
+			Names.add name_of(Files[((At - (int)d) % N + N) % N])
+		}
+		files.write Filling + "/.wanted.new", Names.join("\n") + "\n"
+		files.rename Filling + "/.wanted.new", Filling + "/.wanted"
+		if shell.has "CABVIEW_PRINT" {
+			println "wanted", Names.join(", ")
+		}
 	}
 
 	// ---- for tests: what it shows, printed (CABVIEW_PRINT)
