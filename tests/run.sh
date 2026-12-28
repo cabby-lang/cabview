@@ -109,6 +109,24 @@ has "zoom: 100%" "its own size"
 has "read: 4800x3200" "zoomed to its own size: read whole"
 ok "a big photo: read the size of the screen, and whole once it's zoomed into"
 
+# on a phone: read the size of its screen (390 by 844 here), not a
+# computer's 1920 by 1200, so it shows at once
+Out=$(CABBY_GUI_PHONE=390x844 CABBY_GUI_SCRIPT="pause 400; wait 300; pause 300; wait 10; close" "$VIEW" "$BIG/big.jpg" 2>&1) || fail "it ran on a phone: $Out"
+has "read: 600x400" "on a phone, read as big as its screen (an eighth), not a computer's"
+ok "on a phone: read the size of its screen"
+
+# handed over by another app on a phone: the one opened first, those
+# beside it copied in after it, and found as they come
+FILL=$BIG/cache/opened/o-1
+mkdir -p "$FILL"
+cp "$PICS/beach 2.jpg" "$FILL/"
+(sleep 1; cp "$PICS/beach 10.png" "$PICS/small.bmp" "$FILL/") &
+run "$FILL/beach 2.jpg" "pause 1500; wait 800;"
+wait
+has "files: 3" "those beside it, copied in after it opened, found"
+has "at: 1 beach 2.jpg" "still the one opened"
+ok "pictures handed over: those beside the first found as they're copied in"
+
 # the name and the tools: shown when the mouse moves, gone when it's still
 run "$PICS/small.bmp" "point 1 600 400; wait 1000;"
 has "controls: true" "the tools and the name shown, the mouse just moved"

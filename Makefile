@@ -11,7 +11,7 @@
 #   make apk         cabview.apk, an Android app (offered in "Open with" for
 #                    pictures; Cabby's android/README.md says what that needs)
 #
-# Needs Cabby 1.99.0 or newer (its settings: the settings library; a slideshow keeps the screen on; and libjpeg-turbo, for quick JPEGs).
+# Needs Cabby 1.123.1 or newer (a picture handed over opened at once).
 
 CABBY   ?= cabby
 PREFIX  ?= /usr/local

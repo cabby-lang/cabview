@@ -251,6 +251,8 @@ object viewer : gui.window {
 	bool Dragging
 	list zone Zones
 	bool Made                    // its window made: drawn when it changes
+	str Filling                  // a folder still being filled (on a phone, pictures handed over from another app, copied in after the first), looked at again
+	long FillingAt
 
 	void build {
 		// its settings (Cabsettings' Programs page sets them too): a
@@ -302,6 +304,9 @@ object viewer : gui.window {
 			return
 		}
 		list str All = pictures_in folder_of(Path)
+		// (handed over by another app on a phone: those beside it still
+		// coming in, after it)
+		Filling = Path.contains("/cache/opened/") ? folder_of(Path) : ""
 		int I = -1
 		for i in All.length {
 			if All[i] == Path {
@@ -425,8 +430,24 @@ object viewer : gui.window {
 
 	// the size At's picture is wanted, as it's shown now: the screen's (at
 	// least), or as zoomed, up to its own
+	// the screen's size, in its own pixels: a phone's whole screen; a
+	// computer's window, at least 1920 by 1200 (for it full screen)
+	int screen_w {
+		if gui.one_window {
+			return (int)((double)C.width * C.density + 0.5)
+		}
+		return C.width > 1920 ? C.width : 1920
+	}
+
+	int screen_h {
+		if gui.one_window {
+			return (int)((double)C.height * C.density + 0.5)
+		}
+		return C.height > 1200 ? C.height : 1200
+	}
+
 	int want_w {
-		int W = C.width > 1920 ? C.width : 1920
+		int W = screen_w
 		if Zoom > 0.0 && CurW > 0 {
 			int Z = (int)((double)CurW * Zoom + 0.5)
 			W = Z > W ? Z : W
@@ -435,7 +456,7 @@ object viewer : gui.window {
 	}
 
 	int want_h {
-		int H = C.height > 1200 ? C.height : 1200
+		int H = screen_h
 		if Zoom > 0.0 && CurH > 0 {
 			int Z = (int)((double)CurH * Zoom + 0.5)
 			H = Z > H ? Z : H
@@ -462,14 +483,20 @@ object viewer : gui.window {
 
 	// idle readers given what's wanted and not read, the most wanted first
 	void read_more {
-		if !Made {
+		if !Made || At < 0 || Files.length == 0 {
 			return
 		}
 		list str Want = wanted
+		// (those beside it only once it's shown: it first, on its own)
+		str Mine = Files[At].copy
+		bool First = kept(Mine) < 0 && !Failed.contains(Mine)
 		for Path in Want {
 			bool Wanted = kept(Path) < 0 && !Failed.contains(Path)
 			// (At's, read again bigger once it's zoomed into)
 			bool Bigger = Path == Files[At] && needs_more
+			if First && Path != Mine {
+				return
+			}
 			if !Wanted && !Bigger {
 				continue
 			}
@@ -492,8 +519,8 @@ object viewer : gui.window {
 			ReaderPaths[Idle] = Path.copy
 			bool Big = Path == Files[At]
 			Readers[Idle].Path = Path.copy
-			Readers[Idle].WantW = Big ? want_w : (C.width > 1920 ? C.width : 1920)
-			Readers[Idle].WantH = Big ? want_h : (C.height > 1200 ? C.height : 1200)
+			Readers[Idle].WantW = Big ? want_w : screen_w
+			Readers[Idle].WantH = Big ? want_h : screen_h
 			Readers[Idle].start
 		}
 	}
@@ -1378,6 +1405,10 @@ object viewer : gui.window {
 			Said = ""
 			Again = true
 		}
+		if Filling.length > 0 && Now - FillingAt >= 500 {
+			FillingAt = Now
+			refill
+		}
 		if Slides && Now - SlideAt >= SlideMs {
 			SlideAt = Now
 			show_at At + 1
@@ -1385,6 +1416,29 @@ object viewer : gui.window {
 		if Again {
 			C.redraw
 		}
+	}
+
+	// the folder's pictures looked at again (more of them copied in): the
+	// one shown kept, where it now is among them
+	void refill {
+		list str All = pictures_in Filling
+		if All.length == Files.length || At < 0 {
+			return
+		}
+		str Mine = Files[At].copy
+		int I = -1
+		for i in All.length {
+			if All[i] == Mine {
+				I = (int)i
+			}
+		}
+		if I < 0 {
+			return
+		}
+		Files = All
+		At = I
+		read_more
+		C.redraw
 	}
 
 	// ---- for tests: what it shows, printed (CABVIEW_PRINT)
