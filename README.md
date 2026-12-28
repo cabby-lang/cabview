@@ -120,7 +120,7 @@ pictures opened before, from other folders.)
 Two fingers pinch to zoom; one moves a zoomed photo about, or swipes to
 the next (left) or the one before (right). A touch screen on a computer
 does the same.
-It needs Cabby 1.125.1 or newer (a network drive's photos from CabRider, as they come).
+It needs Cabby 1.126.0 or newer (a network drive's photos from CabRider, as they come).
 `android/README.md`). CI builds it and opens a photo with it in Android's
 emulator.
 

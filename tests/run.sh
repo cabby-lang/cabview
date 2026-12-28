@@ -127,17 +127,30 @@ has "files: 3" "those beside it, copied in after it opened, found"
 has "at: 1 beach 2.jpg" "still the one opened"
 ok "pictures handed over: those beside the first found as they're copied in"
 
-# a folder being filled for it (CabRider's of a network drive's photos):
-# a .coming there while they come, found as they do; once it's gone, done
+# a network drive's folder, on demand (as CabRider fetches them): its
+# photos named in .coming, only the one opened here; it lists them all, says
+# which it wants (.wanted: the one shown and those round it), and shows one
+# once it's come (a fetcher here: those wanted copied in, others taken away)
 NET=$BIG/net-folder
-mkdir -p "$NET"
+SRC=$BIG/net-source
+mkdir -p "$NET" "$SRC"
+cp "$PICS/beach 2.jpg" "$PICS/beach 10.png" "$PICS/small.bmp" "$SRC/"
 cp "$PICS/beach 2.jpg" "$NET/"
-printf 'beach 10.png\nsmall.bmp\n' >"$NET/.coming"
-(sleep 1; cp "$PICS/beach 10.png" "$PICS/small.bmp" "$NET/"; rm "$NET/.coming") &
-run "$NET/beach 2.jpg" "pause 1500; wait 800;"
+printf 'beach 2.jpg\nbeach 10.png\nsmall.bmp\n' >"$NET/.coming"
+(for i in $(seq 1 40); do
+	if [ -f "$NET/.wanted" ]; then
+		while read -r N; do [ -f "$NET/$N" ] || cp "$SRC/$N" "$NET/$N"; done <"$NET/.wanted"
+		for F in "$NET"/*; do grep -qxF "$(basename "$F")" "$NET/.wanted" || rm -f "$F"; done
+	fi
+	sleep 0.1
+done) &
+run "$NET/beach 2.jpg" "pause 1200; wait 600; key right; wait 50; pause 1200; wait 600;"
 wait
-has "files: 3" "a folder filled behind it (its .coming): those that came, found"
-ok "a folder filled behind the one opened (a .coming there): found as they come"
+has "files: 3" "on demand: all three listed, from its .coming"
+has "at: 2 beach 10.png" "on demand: the next, come and shown"
+has "wanted beach 10.png, small.bmp, beach 2.jpg" "on demand: the one shown wanted first, then those round it"
+has "shown: 1600x1200" "on demand: the next shown, once it's come"
+ok "a network drive's folder on demand: all listed, those wanted said, each shown as it comes"
 
 # a swipe: a finger drawn left, the next; and a quick second one counts
 # too (the first's fling doesn't swallow it)
